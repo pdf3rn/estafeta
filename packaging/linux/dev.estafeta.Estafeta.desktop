@@ -7,5 +7,5 @@ Exec=estafeta
 Icon=dev.estafeta.Estafeta
 Terminal=false
 Categories=Development;Network;
-Keywords=api;http;rest;postman;grpc;websocket;
+Keywords=api;http;rest;grpc;websocket;
 StartupWMClass=dev.estafeta.Estafeta

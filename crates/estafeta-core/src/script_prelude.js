@@ -1,4 +1,4 @@
-// API `pm` compatible con la de Postman para los scripts de Estafeta.
+// API `pm` para los scripts de petición y de pruebas.
 // Recibe los datos en la global __INPUT y deja el resultado con __finish().
 var __in = JSON.parse(__INPUT);
 var __out = { tests: [], changes: [], logs: [], headerOps: [], url: null, method: null };
@@ -432,17 +432,8 @@ var pm = {
 pm.test.skip = function (name) { __out.tests.push({ name: String(name), passed: true, error: null, skipped: true }); };
 pm.environment.name = __in.environmentName;
 
-// ---------- API antigua de Postman ----------
+// ---------- API antigua (tests[...], responseBody, ...) ----------
 var tests = {};
-var postman = {
-  setEnvironmentVariable: function (k, v) { __environment.set(k, v); },
-  getEnvironmentVariable: function (k) { return __environment.get(k); },
-  clearEnvironmentVariable: function (k) { __environment.unset(k); },
-  setGlobalVariable: function (k, v) { __globals.set(k, v); },
-  getGlobalVariable: function (k) { return __globals.get(k); },
-  clearGlobalVariable: function (k) { __globals.unset(k); },
-  getResponseHeader: function (n) { return __response ? __response.headers.get(n) : undefined; }
-};
 var environment = __environment.toObject();
 var globals = __globals.toObject();
 var request = { url: __req.url, method: __req.method, headers: __request.headers.toObject(), name: __req.name };

@@ -445,7 +445,7 @@ impl Estafeta {
                     .gap_2()
                     .text_color(muted)
                     .child("Todavía no hay colecciones.")
-                    .child("Creá una o importá un archivo de Postman.")
+                    .child("Creá una o importá un archivo JSON o un comando cURL.")
                     .child(
                         Button::new("empty-import")
                             .icon(Lucide::Import)
@@ -493,7 +493,7 @@ impl Estafeta {
                                     .item(PopupMenuItem::new("Scripts de la colección…").icon(Lucide::CodeXml).on_click(act(&v, move |this, w, cx| this.open_collection_scripts_dialog(cid, w, cx))))
                                     .item(PopupMenuItem::new("Variables de la colección…").icon(Lucide::Variable).on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx))))
                                     .item(PopupMenuItem::new("Renombrar…").icon(Lucide::Pencil).on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::Rename(cid), w, cx))))
-                                    .item(PopupMenuItem::new("Exportar a Postman…").icon(Lucide::Download).on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Exportar colección…").icon(Lucide::Download).on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
                                     .separator()
                                     .item(PopupMenuItem::new("Eliminar").icon(Lucide::Trash).danger().on_click(act(&v, move |this, w, cx| this.delete_collection(cid, w, cx))))
                             }),
@@ -1665,7 +1665,7 @@ impl Estafeta {
                 .child(
                     v_flex()
                         .gap_2()
-                        .child(field_label("Colección o entorno de Postman (v2.0 o v2.1), o un comando cURL.", cx))
+                        .child(field_label("Colección o entorno en JSON (formato v2.0 o v2.1), o un comando cURL.", cx))
                         .child(Textarea::new(&text).h(px(280.)))
                         .child(
                             Button::new("imp-file")

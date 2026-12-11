@@ -1,4 +1,4 @@
-//! Sustitución de variables `{{nombre}}` con el orden de prioridad de Postman:
+//! Sustitución de variables `{{nombre}}` con este orden de prioridad:
 //! entorno > colección > globales. También variables dinámicas como
 //! `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}` y `{{$randomInt}}`.
 

@@ -1,12 +1,12 @@
 //! estafeta-cli: enviar peticiones HTTP, WebSocket y gRPC, y ejecutar
-//! colecciones desde la terminal (parecido a Newman para Postman).
+//! colecciones desde la terminal.
 
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use estafeta_core::{
-    curl, grpc, postman, script, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method,
+    curl, grpc, intercambio, script, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method,
     RawLang, Request, RequestKind, ResponseData, Settings, VarScope,
 };
 
@@ -40,8 +40,8 @@ enum Cmd {
         /// Cuerpo raw
         #[arg(short = 'd', long = "data")]
         data: Option<String>,
-        /// Entorno de Postman (.json) para las variables
-        /// Entorno: archivo de Postman (.json) o nombre de un entorno guardado en la app
+        /// Entorno en JSON para las variables
+        /// Entorno: archivo JSON o nombre de un entorno guardado en la app
         #[arg(short = 'e', long)]
         env: Option<String>,
         /// Variable suelta clave=valor (se puede repetir)
@@ -50,10 +50,10 @@ enum Cmd {
         /// Mostrar también los headers de la respuesta
         #[arg(short = 'i', long)]
         include: bool,
-        /// Script previo en JavaScript (API pm de Postman)
+        /// Script previo en JavaScript (API pm)
         #[arg(long = "pre-script", value_name = "ARCHIVO")]
         pre_script: Option<String>,
-        /// Script de pruebas en JavaScript (API pm de Postman)
+        /// Script de pruebas en JavaScript (API pm)
         #[arg(long = "test-script", value_name = "ARCHIVO")]
         test_script: Option<String>,
     },
@@ -79,7 +79,7 @@ enum Cmd {
         /// Leer mensajes de la entrada estándar, uno por línea
         #[arg(short = 'i', long)]
         interactive: bool,
-        /// Entorno: archivo de Postman (.json) o nombre de un entorno guardado en la app
+        /// Entorno: archivo JSON o nombre de un entorno guardado en la app
         #[arg(short = 'e', long)]
         env: Option<String>,
         #[arg(long = "var")]
@@ -106,7 +106,7 @@ enum Cmd {
         /// Mostrar el método y un mensaje de ejemplo en vez de llamarlo
         #[arg(long)]
         describe: bool,
-        /// Entorno: archivo de Postman (.json) o nombre de un entorno guardado en la app
+        /// Entorno: archivo JSON o nombre de un entorno guardado en la app
         #[arg(short = 'e', long)]
         env: Option<String>,
         #[arg(long = "var")]
@@ -114,9 +114,9 @@ enum Cmd {
     },
     /// Ejecuta todas las peticiones de una colección
     Run {
-        /// Colección de Postman (.json) o nombre de una colección guardada en la app
+        /// Colección en JSON o nombre de una colección guardada en la app
         collection: String,
-        /// Entorno: archivo de Postman (.json) o nombre de un entorno guardado en la app
+        /// Entorno: archivo JSON o nombre de un entorno guardado en la app
         #[arg(short = 'e', long)]
         env: Option<String>,
         #[arg(long = "var")]
@@ -130,7 +130,7 @@ enum Cmd {
         /// Datos para iterar: CSV con encabezados o arreglo JSON. Una vuelta por fila
         #[arg(short = 'd', long = "iteration-data", value_name = "ARCHIVO")]
         data: Option<String>,
-        /// Guardar el entorno, con lo que dejaron los scripts, en un archivo de Postman
+        /// Guardar el entorno, con lo que dejaron los scripts, en un archivo JSON
         #[arg(long = "export-environment", value_name = "ARCHIVO")]
         export_env: Option<String>,
         /// No mostrar los console.log de los scripts
@@ -157,9 +157,9 @@ fn load_env_named(path: &Option<String>) -> Result<(String, Vec<KeyValue>)> {
             .with_context(|| format!("no encontré el archivo ni un entorno guardado llamado «{p}»"));
     }
     let text = std::fs::read_to_string(p).with_context(|| format!("no se pudo leer {p}"))?;
-    match postman::import(&text)? {
-        postman::Imported::Environment(e) => Ok((e.name, e.variables)),
-        _ => bail!("{p} no es un entorno de Postman"),
+    match intercambio::import(&text)? {
+        intercambio::Imported::Environment(e) => Ok((e.name, e.variables)),
+        _ => bail!("{p} no es un entorno en JSON"),
     }
 }
 
@@ -328,8 +328,8 @@ async fn run_grpc(req: Request, scope: VarScope, settings: &Settings, describe: 
 fn find_collection(name_or_path: &str) -> Result<Collection> {
     if std::path::Path::new(name_or_path).exists() {
         let text = std::fs::read_to_string(name_or_path)?;
-        return match postman::import(&text)? {
-            postman::Imported::Collection(c) => Ok(c),
+        return match intercambio::import(&text)? {
+            intercambio::Imported::Collection(c) => Ok(c),
             _ => bail!("el archivo no es una colección"),
         };
     }
@@ -532,7 +532,7 @@ async fn run(cli: Cli) -> Result<bool> {
                 let name = if snap.environment_name.is_empty() { "Estafeta".to_string() } else { snap.environment_name.clone() };
                 let mut e = estafeta_core::Environment::new(name);
                 e.variables = snap.environment.clone().unwrap_or_default();
-                std::fs::write(&p, postman::export_environment(&e)).with_context(|| format!("no se pudo escribir {p}"))?;
+                std::fs::write(&p, intercambio::export_environment(&e)).with_context(|| format!("no se pudo escribir {p}"))?;
                 eprintln!("Entorno guardado en {p}");
             }
             Ok(fail == 0)

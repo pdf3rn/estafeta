@@ -7,7 +7,7 @@ use std::sync::Arc;
 use estafeta_core::{
     ApiKeyLocation, Auth, BodyMode, Collection, Environment, FormField, FormFieldKind,
     HistoryEntry, HttpClient, Item, KeyValue, Method, RawLang, Request, RequestKind, ResponseData,
-    VarScope, Workspace, curl, grpc, postman, script, store, ws,
+    VarScope, Workspace, curl, grpc, intercambio, script, store, ws,
 };
 use gpui_kit::component::{
     WindowExt as _,
@@ -284,7 +284,7 @@ impl Estafeta {
         let dlg_text = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(12)
-                .placeholder("Pegá aquí el JSON de Postman o un comando cURL")
+                .placeholder("Pegá aquí el JSON de una colección o un entorno, o un comando cURL")
         });
         let dlg_kv = cx.new(|cx| KvEditor::new("dlgkv", "Variable", "Valor", window, cx));
 
@@ -978,8 +978,8 @@ impl Estafeta {
 
     pub fn export_collection(&mut self, cid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.ws.collection(cid) else { return };
-        let json = postman::export_collection(c);
-        let file = format!("{}.postman_collection.json", c.name);
+        let json = intercambio::export_collection(c);
+        let file = format!("{}.collection.json", c.name);
         if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {
             match std::fs::write(&path, json) {
                 Ok(_) => window.push_notification(format!("Exportada a {}", path.display()), cx),
@@ -1001,14 +1001,14 @@ impl Estafeta {
             window.push_notification("cURL importado en una pestaña nueva.", cx);
             return Ok(());
         }
-        match postman::import(t).map_err(|e| e.to_string())? {
-            postman::Imported::Collection(c) => {
+        match intercambio::import(t).map_err(|e| e.to_string())? {
+            intercambio::Imported::Collection(c) => {
                 let msg = format!("Colección «{}» importada con {} peticiones.", c.name, c.requests().len());
                 self.ws.collections.push(c);
                 self.side_section = 0;
                 window.push_notification(msg, cx);
             }
-            postman::Imported::Environment(e) => {
+            intercambio::Imported::Environment(e) => {
                 let msg = format!("Entorno «{}» importado.", e.name);
                 self.ws.environments.push(e);
                 self.side_section = 1;

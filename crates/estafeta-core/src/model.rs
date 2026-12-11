@@ -227,7 +227,7 @@ impl FormField {
     }
 }
 
-/// Cuerpo de la petición. Como en Postman, se guardan los datos de todos los
+/// Cuerpo de la petición. Se guardan los datos de todos los
 /// modos para no perder nada al cambiar de uno a otro.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(default)]
@@ -342,7 +342,7 @@ pub struct Request {
     pub ws: WsConfig,
     #[serde(default, skip_serializing_if = "GrpcConfig::is_default")]
     pub grpc: GrpcConfig,
-    /// Scripts en JavaScript con la API `pm` de Postman.
+    /// Scripts en JavaScript con la API `pm`.
     #[serde(default, skip_serializing_if = "Scripts::is_empty")]
     pub scripts: Scripts,
 }
@@ -598,8 +598,8 @@ impl Collection {
     }
 
     /// Scripts de la colección y de las carpetas que contienen a un ítem,
-    /// de afuera hacia adentro (sin contar los del propio ítem). Postman los
-    /// corre en ese orden antes del script de la petición.
+    /// de afuera hacia adentro (sin contar los del propio ítem). Se
+    /// corren en ese orden antes del script de la petición.
     pub fn parent_scripts(&self, item_id: Uuid) -> Vec<(String, Scripts)> {
         fn walk(items: &[Item], id: Uuid, chain: &mut Vec<(String, Scripts)>) -> bool {
             for it in items {

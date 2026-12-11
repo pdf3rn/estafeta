@@ -2,7 +2,7 @@
 
 # Estafeta
 
-Cliente de APIs de escritorio, alternativa a Postman, hecho en Rust.
+Cliente de APIs de escritorio hecho en Rust.
 La interfaz usa **GPUI** (el framework con aceleración por GPU del editor Zed)
 a través de `gpui-kit` / `gpui-component`. No usa navegador embebido ni
 recolector de basura.
@@ -51,21 +51,21 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 ![gRPC](docs/captura-grpc.png)
 
 **Scripts y pruebas**
-- Script "antes de enviar" y script de pruebas en cada petición, con la misma
-  API `pm` de Postman: `pm.test`, `pm.expect`, `pm.response.to.have.status`,
+- Script "antes de enviar" y script de pruebas en cada petición, con la
+  API `pm`: `pm.test`, `pm.expect`, `pm.response.to.have.status`,
   `pm.response.json()`, `pm.environment.set`, `pm.collectionVariables`,
   `pm.globals`, `pm.variables`, `pm.request.headers.upsert`,
-  `pm.execution.skipRequest` y más. También la API vieja (`tests["..."]`,
-  `postman.setEnvironmentVariable`, `responseBody`).
+  `pm.execution.skipRequest` y más. También la forma vieja con
+  `tests["..."]`, `responseBody` y `responseCode`.
 - Scripts a nivel de colección y de carpeta, que corren antes que los de la
-  petición, igual que en Postman.
+  petición.
 - Resultados en la pestaña **Pruebas** de la respuesta: cada prueba con su
   error, las variables que se guardaron y la consola (`console.log`).
 - Las variables que guarda un script quedan en el entorno o la colección, así
   se pueden encadenar peticiones (por ejemplo, un login que guarda el token).
 - Menú de fragmentos con los casos más comunes y resaltado de sintaxis para
   JavaScript y JSON.
-- Se importan y exportan con las colecciones de Postman.
+- Se importan y exportan junto con las colecciones.
 - El motor es [Boa](https://boajs.dev), escrito en Rust, con límites para que
   un bucle infinito no cuelgue la app.
 
@@ -81,10 +81,10 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
   sus pruebas, con varias vueltas y un archivo de datos CSV o JSON (una fila
   por vuelta, disponible en `pm.iterationData` y como `{{variable}}`).
   Las de gRPC se ejecutan; las de WebSocket se saltean.
-- Importar colecciones y entornos de Postman (v2.0 y v2.1) y comandos cURL.
-- Exportar colecciones al formato de Postman v2.1 (ese formato no tiene
+- Importar colecciones y entornos en el formato JSON v2.0 y v2.1, y comandos cURL.
+- Exportar colecciones al formato JSON v2.1 (ese formato no tiene
   WebSocket ni gRPC, así que esas peticiones quedan afuera del archivo).
-- Cookies que se mantienen entre peticiones, como en Postman.
+- Cookies que se mantienen entre peticiones.
 - Ajustes: tiempo máximo, proxy, verificación TLS, seguir redirecciones.
   El proxy (o `HTTPS_PROXY` / `NO_PROXY` del sistema) vale también para
   WebSocket y gRPC.
@@ -156,17 +156,17 @@ La variable `ESTAFETA_DATA_DIR` permite usar otra carpeta.
 # Petición simple
 estafeta-cli send https://api.ejemplo.com/usuarios -i
 
-# POST con encabezado, cuerpo y variables de un entorno de Postman
+# POST con encabezado, cuerpo y variables de un entorno en JSON
 estafeta-cli send '{{base}}/usuarios' -X POST \
   -H 'Content-Type: application/json' -d '{"nombre":"Ana"}' \
-  -e entorno.postman_environment.json --var base=https://api.ejemplo.com
+  -e entorno.json --var base=https://api.ejemplo.com
 
 # Ejecutar un comando cURL tal cual
 estafeta-cli curl "curl -u ana:secreto https://api.ejemplo.com/me" -i
 
-# Ejecutar una colección (archivo de Postman o nombre de una guardada).
+# Ejecutar una colección (archivo JSON o nombre de una guardada).
 # -e acepta un archivo de entorno o el nombre de uno guardado en la app.
-estafeta-cli run coleccion.postman_collection.json -e entorno.json --bail
+estafeta-cli run coleccion.json -e entorno.json --bail
 estafeta-cli run "API de prueba" -e Local
 
 # Tres vueltas con datos de un CSV, guardando cómo quedó el entorno
@@ -207,7 +207,7 @@ un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de 
 
 ```
 crates/
-  estafeta-core   modelo, variables, cliente HTTP, WebSocket, gRPC, Postman, cURL, guardado
+  estafeta-core   modelo, variables, cliente HTTP, WebSocket, gRPC, importar y exportar, cURL, guardado
   estafeta-gpui   aplicación de escritorio (GPUI)
   estafeta-cli    herramienta de terminal
 packaging/linux   archivo .desktop e instalador con el ícono

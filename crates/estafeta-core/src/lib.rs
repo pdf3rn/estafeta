@@ -1,12 +1,12 @@
 //! Núcleo de Estafeta: modelo, variables, cliente HTTP, importación de
-//! Postman/cURL, WebSocket, gRPC y guardado. Lo usan tanto la app de escritorio como la CLI.
+//! colecciones JSON y cURL, WebSocket, gRPC y guardado. Lo usan tanto la app de escritorio como la CLI.
 
 pub mod curl;
 pub mod grpc;
 pub mod http;
 pub mod model;
 pub mod net;
-pub mod postman;
+pub mod intercambio;
 pub mod script;
 pub mod store;
 pub mod tls;

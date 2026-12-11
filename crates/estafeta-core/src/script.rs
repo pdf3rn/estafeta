@@ -1,4 +1,4 @@
-//! Scripts de petición con la API `pm` de Postman, corridos en un motor de
+//! Scripts de petición con la API `pm`, corridos en un motor de
 //! JavaScript escrito en Rust (Boa). El script previo puede cambiar
 //! variables, la URL, el método y los encabezados; el de pruebas lee la
 //! respuesta, registra pruebas con `pm.test` y puede guardar valores en
@@ -725,7 +725,7 @@ mod tests {
         let script = r#"
             tests["Status code is 200"] = responseCode.code === 200;
             var j = JSON.parse(responseBody);
-            postman.setEnvironmentVariable("id", j.id);
+            pm.environment.set("id", j.id);
         "#;
         let r = run_tests(script, &req, &resp(200, r#"{"id":5}"#), &snap(), 0);
         assert_eq!(r.error, None);

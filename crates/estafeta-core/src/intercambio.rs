@@ -1,4 +1,4 @@
-//! Importar y exportar colecciones y entornos en formato Postman (v2.0 y v2.1).
+//! Importar y exportar colecciones y entornos en el formato JSON de colecciones (v2.0 y v2.1).
 
 use serde_json::{json, Map, Value};
 
@@ -8,7 +8,7 @@ use crate::model::*;
 pub enum ImportError {
     #[error("JSON inválido: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("No parece una colección ni un entorno de Postman")]
+    #[error("No parece una colección ni un entorno en formato JSON v2")]
     Unknown,
 }
 
@@ -19,7 +19,7 @@ pub enum Imported {
     Environment(Environment),
 }
 
-/// Detecta si el JSON es una colección o un entorno de Postman y lo convierte.
+/// Detecta si el JSON es una colección o un entorno y lo convierte.
 pub fn import(text: &str) -> Result<Imported, ImportError> {
     let v: Value = serde_json::from_str(text)?;
     if v.get("info").is_some() && v.get("item").is_some() {
@@ -160,7 +160,7 @@ fn item(v: &Value) -> Option<Item> {
         _ => return None,
     }
     req.sync_params_from_url();
-    // params desactivados de la query de Postman
+    // params desactivados de la query
     if let Some(Value::Object(u)) = r.get("url") {
         for q in kv_list(u.get("query")).into_iter().filter(|q| !q.enabled) {
             req.params.push(q);
@@ -382,7 +382,7 @@ fn body_json(b: &Body) -> Option<Value> {
     })
 }
 
-/// El formato de colección v2.1 de Postman solo describe peticiones HTTP;
+/// El formato de colección v2.1 solo describe peticiones HTTP;
 /// las de WebSocket y gRPC se dejan fuera al exportar.
 fn items_json(items: &[Item]) -> Vec<Value> {
     items
@@ -410,7 +410,7 @@ fn item_json(it: &Item) -> Value {
         Item::Request(r) => {
             let (base, _) = crate::urlparts::split_query(&r.url);
             let mut url = json!({"raw": r.url});
-            // host/path aproximados para que Postman muestre bien la URL
+            // host/path aproximados para que otros clientes muestren bien la URL
             let no_scheme = base.split("://").nth(1).unwrap_or(&base);
             let mut segs = no_scheme.splitn(2, '/');
             url["host"] = json!(segs.next().unwrap_or("").split('.').collect::<Vec<_>>());
@@ -446,13 +446,12 @@ fn item_json(it: &Item) -> Value {
     }
 }
 
-/// Exporta en formato Postman Collection v2.1.
+/// Exporta en formato de colección v2.1.
 pub fn export_collection(c: &Collection) -> String {
     let mut v = json!({
         "info": {
-            "_postman_id": c.id.to_string(),
+            "id": c.id.to_string(),
             "name": c.name,
-            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
         },
         "item": items_json(&c.items),
     });
@@ -471,7 +470,7 @@ pub fn export_collection(c: &Collection) -> String {
     serde_json::to_string_pretty(&v).expect("json")
 }
 
-/// Exporta un entorno en formato Postman.
+/// Exporta un entorno en formato JSON.
 pub fn export_environment(e: &Environment) -> String {
     let v = json!({
         "id": e.id.to_string(),
@@ -479,7 +478,6 @@ pub fn export_environment(e: &Environment) -> String {
         "values": e.variables.iter().filter(|k| !k.is_blank()).map(|k| json!({
             "key": k.key, "value": k.value, "enabled": k.enabled, "type": "default"
         })).collect::<Vec<_>>(),
-        "_postman_variable_scope": "environment",
     });
     serde_json::to_string_pretty(&v).expect("json")
 }
@@ -489,7 +487,7 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = r#"{
-      "info": {"name": "Demo", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+      "info": {"name": "Demo"},
       "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{token}}"}]},
       "variable": [{"key": "base", "value": "https://httpbin.org"}],
       "item": [
@@ -548,7 +546,7 @@ mod script_tests {
     #[test]
     fn scripts_roundtrip() {
         let src = r#"{
-          "info": {"name": "S", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+          "info": {"name": "S"},
           "event": [{"listen": "prerequest", "script": {"exec": ["console.log('col')"]}}],
           "item": [{"name": "F", "event": [{"listen": "test", "script": {"exec": "pm.test('f', () => {})"}}],
             "item": [{"name": "R", "request": {"method": "GET", "url": "http://x"},
