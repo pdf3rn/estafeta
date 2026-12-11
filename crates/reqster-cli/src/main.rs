@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use reqster_core::{
-    curl, grpc, intercambio, script, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method,
+    codegen, curl, grpc, intercambio, script, sse, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method,
     RawLang, Request, RequestKind, ResponseData, Settings, VarScope,
 };
 
@@ -57,6 +57,27 @@ enum Cmd {
         #[arg(long = "test-script", value_name = "ARCHIVO")]
         test_script: Option<String>,
     },
+    /// Muestra el código para repetir una petición en otro lenguaje
+    Code {
+        /// URL (admite {{variables}})
+        url: String,
+        /// Lenguaje: curl, fetch, python, go, rust, httpie o powershell
+        #[arg(short = 'l', long, default_value = "curl")]
+        lang: String,
+        #[arg(short = 'X', long, default_value = "GET")]
+        method: String,
+        /// Header "Clave: valor" (se puede repetir)
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Cuerpo raw
+        #[arg(short = 'd', long = "data")]
+        data: Option<String>,
+        /// Entorno: archivo JSON o nombre de un entorno guardado en la app
+        #[arg(short = 'e', long)]
+        env: Option<String>,
+        #[arg(long = "var")]
+        vars: Vec<String>,
+    },
     /// Ejecuta un comando cURL
     Curl {
         command: String,
@@ -79,6 +100,30 @@ enum Cmd {
         /// Leer mensajes de la entrada estándar, uno por línea
         #[arg(short = 'i', long)]
         interactive: bool,
+        /// Entorno: archivo JSON o nombre de un entorno guardado en la app
+        #[arg(short = 'e', long)]
+        env: Option<String>,
+        #[arg(long = "var")]
+        vars: Vec<String>,
+    },
+    /// Escucha eventos del servidor (SSE, text/event-stream)
+    Sse {
+        /// URL (admite {{variables}})
+        url: String,
+        #[arg(short = 'X', long, default_value = "GET")]
+        method: String,
+        /// Header "Clave: valor" (se puede repetir)
+        #[arg(short = 'H', long = "header")]
+        headers: Vec<String>,
+        /// Cuerpo raw
+        #[arg(short = 'd', long = "data")]
+        data: Option<String>,
+        /// Segundos a escuchar (0 = hasta que cierre el servidor)
+        #[arg(short = 'w', long, default_value_t = 0)]
+        wait: u64,
+        /// Cortar después de esta cantidad de eventos
+        #[arg(short = 'n', long)]
+        max: Option<usize>,
         /// Entorno: archivo JSON o nombre de un entorno guardado en la app
         #[arg(short = 'e', long)]
         env: Option<String>,
@@ -204,6 +249,60 @@ fn add_headers(req: &mut Request, headers: Vec<String>) -> Result<()> {
 
 fn hora() -> String {
     chrono::Local::now().format("%H:%M:%S%.3f").to_string()
+}
+
+async fn run_sse(client: HttpClient, req: Request, scope: VarScope, wait: u64, max: Option<usize>) -> Result<bool> {
+    let url = scope.resolve(&req.url);
+    let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+    let task = tokio::spawn(sse::run(client, req, None, scope, cmd_rx, ev_tx));
+    let deadline = (wait > 0).then(|| tokio::time::Instant::now() + std::time::Duration::from_secs(wait));
+    let mut ok = true;
+    let mut count = 0usize;
+    let mut close_sent = false;
+    loop {
+        let ev = match deadline {
+            Some(d) if !close_sent => match tokio::time::timeout_at(d, ev_rx.recv()).await {
+                Ok(ev) => ev,
+                Err(_) => {
+                    close_sent = true;
+                    let _ = cmd_tx.send(ws::WsCommand::Close);
+                    continue;
+                }
+            },
+            _ => ev_rx.recv().await,
+        };
+        match ev {
+            None => break,
+            Some(ws::WsEvent::Connected { status, ms, .. }) => {
+                eprintln!("escuchando {url} (HTTP {status}, {ms:.0} ms)")
+            }
+            Some(ws::WsEvent::Message(m)) => {
+                println!("{} ← {}", hora(), m.display());
+                count += 1;
+                if max.is_some_and(|n| count >= n) && !close_sent {
+                    close_sent = true;
+                    let _ = cmd_tx.send(ws::WsCommand::Close);
+                }
+            }
+            Some(ws::WsEvent::Closed { reason, by_server, .. }) => {
+                if by_server {
+                    eprintln!("el servidor terminó el flujo ({count} eventos){}", if reason.is_empty() { String::new() } else { format!(": {reason}") });
+                } else {
+                    eprintln!("dejé de escuchar ({count} eventos)");
+                }
+                break;
+            }
+            Some(ws::WsEvent::Error(e)) => {
+                eprintln!("error: {e}");
+                ok = false;
+                break;
+            }
+        }
+    }
+    drop(cmd_tx);
+    let _ = task.await;
+    Ok(ok)
 }
 
 async fn run_ws(req: Request, scope: VarScope, settings: &Settings, wait: u64, interactive: bool) -> Result<bool> {
@@ -349,6 +448,26 @@ async fn run(cli: Cli) -> Result<bool> {
     };
     let client = HttpClient::new(&settings)?;
     match cli.cmd {
+        Cmd::Code { url, lang, method, headers, data, env, vars } => {
+            let lang = codegen::Lang::parse(&lang).with_context(|| {
+                let ids: Vec<&str> = codegen::Lang::ALL.iter().map(|l| l.id()).collect();
+                format!("lenguaje desconocido: {lang} (opciones: {})", ids.join(", "))
+            })?;
+            let mut req = Request::new(
+                Method::parse(&method).with_context(|| format!("método desconocido: {method}"))?,
+                url,
+            );
+            add_headers(&mut req, headers)?;
+            if let Some(d) = data {
+                req.body.mode = BodyMode::Raw;
+                req.body.raw_lang =
+                    if d.trim_start().starts_with(['{', '[']) { RawLang::Json } else { RawLang::Text };
+                req.body.raw = d;
+            }
+            let snap = snapshot(&env, &vars, Vec::new())?;
+            print!("{}", codegen::generate(lang, &req, &req.auth, &snap.scope()));
+            Ok(true)
+        }
         Cmd::Send { url, method, headers, data, env, vars, include, pre_script, test_script } => {
             let mut req = Request::new(
                 Method::parse(&method).with_context(|| format!("método desconocido: {method}"))?,
@@ -399,6 +518,22 @@ async fn run(cli: Cli) -> Result<bool> {
             let scope = VarScope::new().layer(&load_env(&env)?).layer(&parse_vars(&vars));
             run_ws(req, scope, &settings, wait, interactive).await
         }
+        Cmd::Sse { url, method, headers, data, wait, max, env, vars } => {
+            let mut req = Request::new(
+                Method::parse(&method).with_context(|| format!("método desconocido: {method}"))?,
+                url,
+            );
+            req.kind = RequestKind::Sse;
+            add_headers(&mut req, headers)?;
+            if let Some(d) = data {
+                req.body.mode = BodyMode::Raw;
+                req.body.raw_lang =
+                    if d.trim_start().starts_with(['{', '[']) { RawLang::Json } else { RawLang::Text };
+                req.body.raw = d;
+            }
+            let snap = snapshot(&env, &vars, Vec::new())?;
+            run_sse(client, req, snap.scope(), wait, max).await
+        }
         Cmd::Grpc { target, method, data, headers, protos, import_paths, describe, env, vars } => {
             let mut req = Request {
                 url: target,
@@ -446,6 +581,10 @@ async fn run(cli: Cli) -> Result<bool> {
                     match req.kind {
                         RequestKind::WebSocket => {
                             println!("- {:<7} {:<40} omitida (WebSocket)", "WS", name);
+                            continue;
+                        }
+                        RequestKind::Sse => {
+                            println!("- {:<7} {:<40} omitida (eventos del servidor)", "SSE", name);
                             continue;
                         }
                         RequestKind::Grpc => {
@@ -582,7 +721,7 @@ fn print_tests(ex: &script::Exchange, indent: usize) {
     }
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread", worker_threads = 2)]
 async fn main() -> ExitCode {
     let cli = Cli::parse();
     match run(cli).await {

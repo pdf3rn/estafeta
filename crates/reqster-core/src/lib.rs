@@ -1,6 +1,7 @@
 //! Núcleo de Reqster: modelo, variables, cliente HTTP, importación de
 //! colecciones JSON y cURL, WebSocket, gRPC y guardado. Lo usan tanto la app de escritorio como la CLI.
 
+pub mod codegen;
 pub mod curl;
 pub mod grpc;
 pub mod http;
@@ -8,6 +9,7 @@ pub mod model;
 pub mod net;
 pub mod intercambio;
 pub mod script;
+pub mod sse;
 pub mod store;
 pub mod tls;
 pub mod urlparts;

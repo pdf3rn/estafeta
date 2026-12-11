@@ -1,6 +1,7 @@
-//! Dibujo de los paneles de WebSocket y gRPC.
+//! Dibujo de los paneles de WebSocket, eventos del servidor (SSE) y gRPC.
 
 use reqster_core::ws::{WsDir, WsPayload};
+use reqster_core::RequestKind;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -142,6 +143,7 @@ impl Reqster {
         let theme = cx.theme().clone();
         let muted = theme.muted_foreground;
         let t = self.tab();
+        let sse = t.req.kind == RequestKind::Sse;
         let section = self.resp_section.min(1);
         let handshake = t.ws_handshake.clone();
         let n_hs = handshake.len();
@@ -150,7 +152,7 @@ impl Reqster {
         let (pill, pill_color, mut meta, failure): (&str, Hsla, Vec<String>, Option<String>) = match &t.ws_info {
             WsInfo::Idle => ("Sin conectar", muted, vec![], None),
             WsInfo::Connecting => ("Conectando", palette::amber(), vec![], None),
-            WsInfo::Open { status, ms, .. } => ("Conectado", palette::green(), vec![status.to_string(), format!("{ms:.0} ms")], None),
+            WsInfo::Open { status, ms, .. } => (if sse { "Escuchando" } else { "Conectado" }, palette::green(), vec![status.to_string(), format!("{ms:.0} ms")], None),
             WsInfo::Closed { code, reason, by_server } => {
                 let mut meta = vec![];
                 if let Some(c) = code {
@@ -159,7 +161,13 @@ impl Reqster {
                 if !reason.is_empty() {
                     meta.push(reason.clone());
                 }
-                (if *by_server { "Cerrada por el servidor" } else { "Desconectado" }, muted, meta, None)
+                let label = match (sse, *by_server) {
+                    (true, true) => "Terminado por el servidor",
+                    (true, false) => "Detenido",
+                    (false, true) => "Cerrada por el servidor",
+                    (false, false) => "Desconectado",
+                };
+                (label, muted, meta, None)
             }
             WsInfo::Failed(e) => ("Sin conexión", palette::red(), vec![], Some(e.clone())),
         };
@@ -167,8 +175,12 @@ impl Reqster {
         let sent = t.ws_log.iter().filter(|m| m.dir == WsDir::Sent).count();
         let bytes: usize = t.ws_log.iter().map(|m| m.len()).sum();
         if n > 0 {
-            meta.push(format!("{sent} enviados"));
-            meta.push(format!("{} recibidos", n - sent));
+            if sse {
+                meta.push(format!("{n} eventos"));
+            } else {
+                meta.push(format!("{sent} enviados"));
+                meta.push(format!("{} recibidos", n - sent));
+            }
             meta.push(human_size(bytes));
         }
         let stats = stats_row()
@@ -181,6 +193,15 @@ impl Reqster {
         let content: AnyElement = if section == 0 {
             if n == 0 && connecting {
                 loading_state("Conectando…", cx).into_any_element()
+            } else if n == 0 && idle && sse {
+                empty_state(
+                    IconName::Network,
+                    "Todavía no estás escuchando",
+                    "Tocá Escuchar. Los eventos que mande el servidor aparecen acá, en orden.",
+                    Some("Ctrl+Enter"),
+                    cx,
+                )
+                .into_any_element()
             } else if n == 0 && idle {
                 empty_state(
                     IconName::Network,
@@ -190,6 +211,9 @@ impl Reqster {
                     cx,
                 )
                 .into_any_element()
+            } else if n == 0 && sse {
+                empty_state(IconName::Inbox, "Todavía no llegaron eventos", "Cada evento que mande el servidor aparece acá.", None, cx)
+                    .into_any_element()
             } else if n == 0 {
                 empty_state(IconName::Inbox, "Todavía no hay mensajes", "Los mensajes que mandes y recibas aparecen acá.", None, cx)
                     .into_any_element()
@@ -244,7 +268,17 @@ impl Reqster {
             .gap_1()
             .child(stats)
             .when_some(failure, |d, e| d.child(div().text_color(theme.danger).child(e)))
-            .child(tabs_shell("ws-resp-tabs", section, vec![(Lucide::MessagesSquare, format!("Mensajes ({n})")), (Lucide::List, format!("Encabezados de conexión ({n_hs})"))], cx, true))
+            .child(tabs_shell(
+                "ws-resp-tabs",
+                section,
+                if sse {
+                    vec![(Lucide::Radio, format!("Eventos ({n})")), (Lucide::List, format!("Encabezados ({n_hs})"))]
+                } else {
+                    vec![(Lucide::MessagesSquare, format!("Mensajes ({n})")), (Lucide::List, format!("Encabezados de conexión ({n_hs})"))]
+                },
+                cx,
+                true,
+            ))
             .child(div().id("ws-resp-content").flex_1().min_h_0().pb_2().overflow_y_scrollbar().child(content))
     }
 

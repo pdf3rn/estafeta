@@ -379,11 +379,9 @@ Object.defineProperty(__request, 'method', {
 __request.addHeader = function (h) { this.headers.add(h); };
 __request.removeHeader = function (n) { this.headers.remove(n); };
 
-var __response = null;
-if (__in.response) {
-  var __r = __in.response;
+function __makeResponse(__r) {
   var __jsonCache;
-  __response = {
+  var res = {
     __isResponse: true,
     code: __r.code,
     status: __r.status,
@@ -402,7 +400,55 @@ if (__in.response) {
       return __jsonCache;
     }
   };
-  Object.defineProperty(__response, 'to', { get: function () { return new Assertion(__response); } });
+  Object.defineProperty(res, 'to', { get: function () { return new Assertion(res); } });
+  return res;
+}
+var __response = __in.response ? __makeResponse(__in.response) : null;
+
+// pm.sendRequest(url | {url, method, header, body}, callback?)
+// Sin callback devuelve una promesa. Las {{variables}} se reemplazan.
+function __sendRequest(req, cb) {
+  var spec = typeof req === 'string' ? { url: req } : (req || {});
+  var rep = function (v) { return pm.variables.replaceIn(String(v)); };
+  var url = spec.url;
+  if (url && typeof url === 'object' && !(url instanceof Url)) url = url.raw !== undefined ? url.raw : String(url);
+  var out = { url: rep(url === undefined ? '' : url), method: String(spec.method || 'GET').toUpperCase(), headers: [], mode: '', raw: '', urlencoded: [] };
+  var h = spec.header !== undefined ? spec.header : spec.headers;
+  if (h instanceof HeaderList) h = h.toObject();
+  if (Array.isArray(h)) {
+    h.forEach(function (x) {
+      if (typeof x === 'string') { var i = x.indexOf(':'); if (i > 0) out.headers.push([x.slice(0, i).trim(), rep(x.slice(i + 1).trim())]); }
+      else if (x && !x.disabled && x.key !== undefined) out.headers.push([String(x.key), rep(x.value === undefined ? '' : x.value)]);
+    });
+  } else if (typeof h === 'string') {
+    h.split(/\r?\n/).forEach(function (l) { var i = l.indexOf(':'); if (i > 0) out.headers.push([l.slice(0, i).trim(), rep(l.slice(i + 1).trim())]); });
+  } else if (h && typeof h === 'object') {
+    Object.keys(h).forEach(function (k) { out.headers.push([k, rep(h[k])]); });
+  }
+  var b = spec.body;
+  if (b !== undefined && b !== null) {
+    if (typeof b === 'string') { out.mode = 'raw'; out.raw = rep(b); }
+    else if (b.mode === 'urlencoded' || (b.urlencoded && !b.mode)) {
+      out.mode = 'urlencoded';
+      var u = b.urlencoded || [];
+      if (Array.isArray(u)) u.forEach(function (x) { if (x && !x.disabled) out.urlencoded.push([String(x.key), rep(x.value === undefined ? '' : x.value)]); });
+      else Object.keys(u).forEach(function (k) { out.urlencoded.push([k, rep(u[k])]); });
+    } else if (b.mode === 'raw' || b.raw !== undefined) {
+      out.mode = 'raw';
+      out.raw = typeof b.raw === 'string' ? rep(b.raw) : JSON.stringify(b.raw);
+      var lang = b.options && b.options.raw && b.options.raw.language;
+      var hasCt = out.headers.some(function (x) { return x[0].toLowerCase() === 'content-type'; });
+      if (!hasCt && (lang === 'json' || typeof b.raw === 'object')) out.headers.push(['Content-Type', 'application/json']);
+    } else if (typeof b === 'object') {
+      out.mode = 'raw'; out.raw = JSON.stringify(b);
+      if (!out.headers.some(function (x) { return x[0].toLowerCase() === 'content-type'; })) out.headers.push(['Content-Type', 'application/json']);
+    }
+  }
+  var r = JSON.parse(__sendNative(JSON.stringify(out)));
+  var err = r.err !== undefined ? new Error(r.err) : null;
+  var res = r.ok ? __makeResponse(r.ok) : null;
+  if (typeof cb === 'function') { cb(err, res); return undefined; }
+  return err ? Promise.reject(err) : Promise.resolve(res);
 }
 
 // ---------- pm ----------
@@ -426,7 +472,7 @@ var pm = {
     }
     __out.tests.push(t);
   },
-  sendRequest: function () { throw new Error('pm.sendRequest todavía no está disponible en Reqster'); },
+  sendRequest: __sendRequest,
   execution: { skipRequest: function () { __out.skip = true; } }
 };
 pm.test.skip = function (name) { __out.tests.push({ name: String(name), passed: true, error: null, skipped: true }); };

@@ -16,6 +16,140 @@ const PRELUDE: &str = include_str!("script_prelude.js");
 /// Corta bucles infinitos sin colgar la app.
 const LOOP_LIMIT: u64 = 5_000_000;
 const RECURSION_LIMIT: usize = 400;
+/// Cuántas veces puede llamar un script a `pm.sendRequest`.
+const SEND_LIMIT: u32 = 50;
+
+/// Envía una petición hecha por `pm.sendRequest` y espera la respuesta.
+/// Lo arma [`execute`] con el cliente HTTP de la app.
+pub type Sender = std::sync::Arc<dyn Fn(Request) -> Result<ResponseData, String> + Send + Sync>;
+
+/// Arma un [`Sender`] que usa el cliente dado. Las variables ya vienen
+/// reemplazadas desde el script, así que no se resuelven otra vez.
+pub fn http_sender(client: &crate::http::HttpClient) -> Sender {
+    let client = client.clone();
+    std::sync::Arc::new(move |req: Request| {
+        let fut = async {
+            client
+                .send(&req, None, &VarScope::new())
+                .await
+                .map_err(|e| e.to_string())
+        };
+        block_on(fut)
+    })
+}
+
+/// Espera un futuro desde código síncrono (el motor de scripts).
+fn block_on<F>(fut: F) -> F::Output
+where
+    F: std::future::Future + Send,
+    F::Output: Send,
+{
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current() {
+        Ok(h) if h.runtime_flavor() == RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| h.block_on(fut))
+        }
+        Ok(_) => {
+            // Runtime de un solo hilo: no se puede bloquear acá, se usa un hilo aparte.
+            std::thread::scope(|sc| {
+                sc.spawn(|| {
+                    tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("runtime")
+                        .block_on(fut)
+                })
+                .join()
+                .expect("hilo de pm.sendRequest")
+            })
+        }
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime")
+            .block_on(fut),
+    }
+}
+
+/// Lo que manda el script en `pm.sendRequest`, ya con variables reemplazadas.
+#[derive(Deserialize)]
+struct SendSpec {
+    url: String,
+    #[serde(default)]
+    method: String,
+    #[serde(default)]
+    headers: Vec<(String, String)>,
+    /// "raw", "urlencoded" o vacío.
+    #[serde(default)]
+    mode: String,
+    #[serde(default)]
+    raw: String,
+    #[serde(default)]
+    urlencoded: Vec<(String, String)>,
+}
+
+fn spec_to_request(spec: SendSpec) -> Request {
+    let mut req = Request {
+        name: "pm.sendRequest".into(),
+        url: spec.url,
+        ..Default::default()
+    };
+    req.method = crate::model::Method::parse(if spec.method.is_empty() { "GET" } else { &spec.method })
+        .unwrap_or(crate::model::Method::Get);
+    req.sync_params_from_url();
+    req.headers = spec.headers.iter().map(|(k, v)| KeyValue::new(k, v)).collect();
+    match spec.mode.as_str() {
+        "raw" => {
+            req.body.mode = crate::model::BodyMode::Raw;
+            req.body.raw = spec.raw;
+            // Sin tipo declarado, se manda como texto (salvo que el script ponga Content-Type).
+            req.body.raw_lang = crate::model::RawLang::Text;
+        }
+        "urlencoded" => {
+            req.body.mode = crate::model::BodyMode::UrlEncoded;
+            req.body.urlencoded = spec.urlencoded.iter().map(|(k, v)| KeyValue::new(k, v)).collect();
+        }
+        _ => req.body.mode = crate::model::BodyMode::None,
+    }
+    req
+}
+
+fn register_sender(ctx: &mut Context, sender: Option<&Sender>) {
+    use boa_engine::{JsString, JsValue, NativeFunction};
+    let sender = sender.cloned();
+    let count = std::rc::Rc::new(std::cell::Cell::new(0u32));
+    let f = move |_: &JsValue, args: &[JsValue], ctx: &mut Context| -> boa_engine::JsResult<JsValue> {
+        let reply = |v: serde_json::Value| Ok(JsValue::from(JsString::from(v.to_string().as_str())));
+        let Some(sender) = &sender else {
+            return reply(json!({"err": "pm.sendRequest no está disponible acá"}));
+        };
+        if count.get() >= SEND_LIMIT {
+            return reply(json!({"err": format!("un script puede usar pm.sendRequest hasta {SEND_LIMIT} veces")}));
+        }
+        count.set(count.get() + 1);
+        let text = args
+            .first()
+            .map(|a| a.to_string(ctx))
+            .transpose()?
+            .map(|s| s.to_std_string_escaped())
+            .unwrap_or_default();
+        let spec: SendSpec = match serde_json::from_str(&text) {
+            Ok(s) => s,
+            Err(e) => return reply(json!({"err": format!("petición inválida: {e}")})),
+        };
+        if spec.url.trim().is_empty() {
+            return reply(json!({"err": "falta la URL"}));
+        }
+        match sender(spec_to_request(spec)) {
+            Ok(resp) => reply(json!({"ok": response_json(&resp)})),
+            Err(e) => reply(json!({"err": e})),
+        }
+    };
+    // SAFETY: el cierre no captura valores del recolector de basura de Boa
+    // (solo un Arc de Rust y un contador).
+    let native = unsafe { NativeFunction::from_closure(f) };
+    let _ = ctx.register_global_callable(JsString::from("__sendNative"), 1, native);
+}
 
 /// Ámbito donde un script guardó o borró una variable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,12 +449,35 @@ fn js_error(ctx: &mut Context, e: boa_engine::JsError) -> String {
 
 /// Corre el script previo a la petición.
 pub fn run_pre_request(script: &str, req: &Request, vars: &VarSnapshot, iteration: usize) -> ScriptRun {
-    run("pre", script, req, None, vars, iteration)
+    run("pre", script, req, None, vars, iteration, None)
+}
+
+/// Como [`run_pre_request`], con `pm.sendRequest` disponible.
+pub fn run_pre_request_with(
+    script: &str,
+    req: &Request,
+    vars: &VarSnapshot,
+    iteration: usize,
+    sender: &Sender,
+) -> ScriptRun {
+    run("pre", script, req, None, vars, iteration, Some(sender))
 }
 
 /// Corre el script de pruebas con la respuesta recibida.
 pub fn run_tests(script: &str, req: &Request, resp: &ResponseData, vars: &VarSnapshot, iteration: usize) -> ScriptRun {
-    run("test", script, req, Some(resp), vars, iteration)
+    run("test", script, req, Some(resp), vars, iteration, None)
+}
+
+/// Como [`run_tests`], con `pm.sendRequest` disponible.
+pub fn run_tests_with(
+    script: &str,
+    req: &Request,
+    resp: &ResponseData,
+    vars: &VarSnapshot,
+    iteration: usize,
+    sender: &Sender,
+) -> ScriptRun {
+    run("test", script, req, Some(resp), vars, iteration, Some(sender))
 }
 
 fn run(
@@ -330,6 +487,7 @@ fn run(
     resp: Option<&ResponseData>,
     vars: &VarSnapshot,
     iteration: usize,
+    sender: Option<&Sender>,
 ) -> ScriptRun {
     let input = json!({
         "phase": phase,
@@ -347,6 +505,7 @@ fn run(
     let mut ctx = Context::default();
     ctx.runtime_limits_mut().set_loop_iteration_limit(LOOP_LIMIT);
     ctx.runtime_limits_mut().set_recursion_limit(RECURSION_LIMIT);
+    register_sender(&mut ctx, sender);
 
     let header = format!("var __INPUT = {};\n", serde_json::to_string(&input.to_string()).expect("json"));
     let mut out = ScriptRun::default();
@@ -356,6 +515,7 @@ fn run(
     }
     let user_error = ctx
         .eval(Source::from_bytes(script))
+        .and_then(|_| ctx.run_jobs())
         .err()
         .map(|e| js_error(&mut ctx, e));
     // __finish no corre código del usuario salvo los getters de `tests`.
@@ -477,6 +637,7 @@ pub async fn execute(
     let mut sources: Vec<(String, &crate::model::Scripts)> =
         parents.iter().map(|(n, s)| (n.clone(), s)).collect();
     sources.push(("petición".to_string(), &req.scripts));
+    let sender = http_sender(client);
 
     let mut ex = Exchange {
         request: req.clone(),
@@ -491,7 +652,7 @@ pub async fn execute(
         if sc.pre_request.trim().is_empty() {
             continue;
         }
-        let run = run_pre_request(&sc.pre_request, &ex.request, vars, iteration);
+        let run = run_pre_request_with(&sc.pre_request, &ex.request, vars, iteration, &sender);
         record(vars, &run, &mut ex.changes, &mut ex.warnings);
         run.apply_to_request(&mut ex.request);
         let failed = run.error.clone();
@@ -516,7 +677,7 @@ pub async fn execute(
             if sc.tests.trim().is_empty() {
                 continue;
             }
-            let run = run_tests(&sc.tests, &ex.request, resp, vars, iteration);
+            let run = run_tests_with(&sc.tests, &ex.request, resp, vars, iteration, &sender);
             record(vars, &run, &mut ex.changes, &mut ex.warnings);
             ex.tests.push(ScriptStep { source: source.clone(), run });
         }
@@ -731,5 +892,60 @@ mod tests {
         assert_eq!(r.error, None);
         assert_eq!(r.passed(), 1);
         assert_eq!(r.changes[0].value.as_deref(), Some("5"));
+    }
+
+    #[test]
+    fn send_request_callback_and_promise() {
+        use std::sync::{Arc, Mutex};
+        let seen: Arc<Mutex<Vec<Request>>> = Arc::default();
+        let seen2 = seen.clone();
+        let sender: Sender = Arc::new(move |r: Request| {
+            seen2.lock().unwrap().push(r.clone());
+            if r.url.contains("falla") {
+                Err("conexión rechazada".into())
+            } else {
+                Ok(resp(201, r#"{"token":"t-9"}"#))
+            }
+        });
+        let req = Request::new(Method::Get, "http://x");
+        let script = r#"
+            pm.sendRequest({
+                url: '{{base}}/login', method: 'post',
+                header: { 'X-Uno': '1' },
+                body: { mode: 'raw', raw: JSON.stringify({u: 'ana'}), options: { raw: { language: 'json' } } }
+            }, function (err, res) {
+                pm.test('login', function () { pm.expect(err).to.eql(null); res.to.have.status(201); });
+                pm.environment.set('token', res.json().token);
+            });
+            pm.sendRequest('{{base}}/falla', function (err, res) {
+                pm.test('error', function () { pm.expect(err.message).to.include('rechazada'); pm.expect(res).to.eql(null); });
+            });
+            pm.sendRequest('{{base}}/otra').then(function (res) { pm.variables.set('p', res.code); });
+        "#;
+        let r = run_pre_request_with(script, &req, &snap(), 0, &sender);
+        assert_eq!(r.error, None, "{:?}", r.logs);
+        assert_eq!(r.passed(), 2, "{:?}", r.tests);
+        assert!(r.changes.iter().any(|c| c.key == "token" && c.value.as_deref() == Some("t-9")));
+        assert!(r.changes.iter().any(|c| c.key == "p" && c.value.as_deref() == Some("201")));
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0].url, "http://localhost/login");
+        assert_eq!(seen[0].method, Method::Post);
+        assert_eq!(seen[0].body.raw, r#"{"u":"ana"}"#);
+        assert!(seen[0].headers.iter().any(|h| h.key == "X-Uno" && h.value == "1"));
+        assert!(seen[0].headers.iter().any(|h| h.key == "Content-Type" && h.value == "application/json"));
+    }
+
+    #[test]
+    fn send_request_without_sender_reports_error() {
+        let req = Request::new(Method::Get, "http://x");
+        let r = run_pre_request(
+            "pm.sendRequest('http://y', function (err) { pm.test('sin envío', function () { pm.expect(err).to.not.eql(null); }); });",
+            &req,
+            &snap(),
+            0,
+        );
+        assert_eq!(r.error, None);
+        assert_eq!(r.passed(), 1);
     }
 }

@@ -24,7 +24,11 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Autorización: Bearer, Basic, API Key (encabezado o query) y "heredar"
   de la colección o carpeta.
 - Varias pestañas, envío con Ctrl+Enter, cancelar un envío en curso.
-- Copiar como cURL.
+- Copiar como cURL o generar el código de la petición en JavaScript (fetch),
+  Python (requests), Go (net/http), Rust (reqwest), HTTPie y PowerShell, con
+  las variables y la autorización ya puestas.
+
+![Generar código](docs/captura-generar-codigo.png)
 
 **Respuesta**
 - Estado, tiempo total, tiempo al primer byte, tamaño y versión HTTP.
@@ -39,6 +43,14 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
   motivo de cierre.
 
 ![WebSocket](docs/captura-websocket.png)
+
+**Eventos del servidor (SSE)**
+- Escuchar una URL que responde con `text/event-stream`, con cualquier método,
+  encabezados, cuerpo y autorización.
+- Cada evento aparece con la hora, su nombre (si no es el común), su id y los
+  datos de varias líneas. Se puede detener cuando quieras.
+
+![Eventos del servidor](docs/captura-eventos-sse.png)
 
 **gRPC**
 - Lista de métodos pedida al servidor (reflexión) o leída de archivos `.proto`.
@@ -57,8 +69,11 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
   `pm.globals`, `pm.variables`, `pm.request.headers.upsert`,
   `pm.execution.skipRequest` y más. También la forma vieja con
   `tests["..."]`, `responseBody` y `responseCode`.
+- `pm.sendRequest` para hacer otra petición desde un script (por ejemplo,
+  pedir un token antes de enviar), con callback o con una promesa (`.then`).
 - Scripts a nivel de colección y de carpeta, que corren antes que los de la
-  petición.
+  petición. Los dos se editan desde el menú de la colección y el menú (clic
+  derecho) de cada carpeta.
 - Resultados en la pestaña **Pruebas** de la respuesta: cada prueba con su
   error, las variables que se guardaron y la consola (`console.log`).
 - Las variables que guarda un script quedan en el entorno o la colección, así
@@ -72,7 +87,8 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 ![Scripts y pruebas](docs/captura-pruebas.png)
 
 **Organización**
-- Colecciones con carpetas, variables y autorización propias.
+- Colecciones con carpetas, variables y autorización propias. Las carpetas se
+  crean, renombran y borran desde la app.
 - Entornos y variables globales; `{{variable}}` en URL, encabezados, cuerpo
   y autorización. Variables dinámicas: `{{$guid}}`, `{{$timestamp}}`,
   `{{$isoTimestamp}}`, `{{$randomInt}}`, `{{$randomBoolean}}`.
@@ -80,7 +96,7 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Ejecutar una colección entera y ver el resultado de cada petición y de
   sus pruebas, con varias vueltas y un archivo de datos CSV o JSON (una fila
   por vuelta, disponible en `pm.iterationData` y como `{{variable}}`).
-  Las de gRPC se ejecutan; las de WebSocket se saltean.
+  Las de gRPC se ejecutan; las de WebSocket y SSE se saltean.
 - Importar colecciones y entornos en el formato JSON v2.0 y v2.1, y comandos cURL.
 - Exportar colecciones al formato JSON v2.1 (ese formato no tiene
   WebSocket ni gRPC, así que esas peticiones quedan afuera del archivo).
@@ -88,6 +104,10 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Ajustes: tiempo máximo, proxy, verificación TLS, seguir redirecciones.
   El proxy (o `HTTPS_PROXY` / `NO_PROXY` del sistema) vale también para
   WebSocket y gRPC.
+- Guardado seguro: el archivo se escribe completo antes de reemplazar al
+  anterior, y cada 10 minutos de uso queda una copia en `respaldos/` (se
+  guardan las últimas 20). Si el archivo de datos aparece dañado, la app lo
+  aparta y abre el respaldo más reciente que esté sano.
 - Tema oscuro y claro.
 - Ícono propio en la ventana y el menú de aplicaciones, e íconos en pestañas,
   botones y menús.
@@ -150,7 +170,9 @@ archivo `workspace.json`:
 - macOS: `~/Library/Application Support/dev.reqster.reqster/`
 - Windows: `%APPDATA%\reqster\reqster\data\`
 
-La variable `REQSTER_DATA_DIR` permite usar otra carpeta.
+La variable `REQSTER_DATA_DIR` permite usar otra carpeta. Al lado del
+archivo queda la carpeta `respaldos/` con copias anteriores; para volver a una,
+cerrá la app y copiala encima de `workspace.json`.
 
 ## Uso de la terminal
 
@@ -197,6 +219,14 @@ reqster-cli grpc grpcs://api.ejemplo.com demo.v1.Saludos/Saludar \
 reqster-cli grpc localhost:50052 demo.v1.Saludos/Sumar \
   --proto demo.proto -I protos/ -d '[{"valor":10},{"valor":32}]'
 
+# Eventos del servidor: escuchar 30 segundos o hasta 10 eventos
+reqster-cli sse https://api.ejemplo.com/eventos -w 30 -n 10
+
+# Código para repetir una petición en otro lenguaje
+# (curl, fetch, python, go, rust, httpie o powershell)
+reqster-cli code '{{base}}/usuarios' -X POST -d '{"nombre":"Ana"}' \
+  -l python -e entorno.json
+
 # Cualquier comando a través de un proxy
 reqster-cli --proxy http://proxy.local:3128 grpc servidor:50051
 ```
@@ -209,7 +239,8 @@ un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de 
 
 ```
 crates/
-  reqster-core   modelo, variables, cliente HTTP, WebSocket, gRPC, importar y exportar, cURL, guardado
+  reqster-core   modelo, variables, cliente HTTP, WebSocket, SSE, gRPC, scripts,
+                 generar código, importar y exportar, cURL, guardado y respaldos
   reqster-gpui   aplicación de escritorio (GPUI)
   reqster-cli    herramienta de terminal
 packaging/linux   archivo .desktop e instalador con el ícono
@@ -229,11 +260,9 @@ Inter se distribuye con la licencia SIL Open Font License 1.1, incluida en
 
 ## Pendiente
 
-- `pm.sendRequest` y `require` de bibliotecas dentro de los scripts.
-- Editar en la app los scripts de una carpeta (se importan y corren, pero
-  por ahora solo se editan los de la colección y los de cada petición).
-- SSE (eventos del servidor) y Socket.IO.
+- `require` de bibliotecas dentro de los scripts.
+- Socket.IO.
 - Elegir certificados de cliente (TLS mutuo) para gRPC y WebSocket.
 - Mover y reordenar peticiones arrastrando en el árbol.
-- Generar código en otros lenguajes además de cURL.
+- Editar la autorización de una carpeta desde la app.
 - Sincronización entre equipos.

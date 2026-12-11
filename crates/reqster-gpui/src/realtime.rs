@@ -1,8 +1,9 @@
-//! WebSocket y gRPC en la app: conexión, mensajes, esquema y llamadas.
+//! WebSocket, eventos del servidor (SSE) y gRPC en la app: conexión,
+//! mensajes, esquema y llamadas.
 
 use std::sync::Arc;
 
-use reqster_core::{grpc, ws, HistoryEntry, RequestKind};
+use reqster_core::{grpc, sse, ws, HistoryEntry, RequestKind};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use uuid::Uuid;
@@ -68,8 +69,42 @@ impl Reqster {
             }
         };
         let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (ev_tx, mut ev_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (ev_tx, ev_rx) = tokio::sync::mpsc::unbounded_channel();
         self.rt.spawn(ws::run(target, cmd_rx, ev_tx));
+        self.follow_stream(uid, cmd_tx, ev_rx, window, cx);
+    }
+
+    /// Escucha eventos del servidor (SSE). Usa la misma vista que el WebSocket.
+    pub fn sse_connect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tab().ws_open() {
+            return;
+        }
+        if self.tab().req.url.trim().is_empty() {
+            window.push_notification("Escribí la URL que envía los eventos.", cx);
+            return;
+        }
+        let (req, coll, uid) = {
+            let t = self.tab();
+            (t.req.clone(), t.coll, t.uid)
+        };
+        let auth = self.effective_auth_for(&req, coll);
+        let scope = self.scope(coll);
+        let client = (*self.client).clone();
+        let (cmd_tx, cmd_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (ev_tx, ev_rx) = tokio::sync::mpsc::unbounded_channel();
+        self.rt.spawn(sse::run(client, req, Some(auth), scope, cmd_rx, ev_tx));
+        self.follow_stream(uid, cmd_tx, ev_rx, window, cx);
+    }
+
+    /// Lleva los eventos de una conexión (WebSocket o SSE) a su pestaña.
+    fn follow_stream(
+        &mut self,
+        uid: Uuid,
+        cmd_tx: tokio::sync::mpsc::UnboundedSender<ws::WsCommand>,
+        mut ev_rx: tokio::sync::mpsc::UnboundedReceiver<ws::WsEvent>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         {
             let t = self.tab_mut();
             t.ws_tx = Some(cmd_tx);

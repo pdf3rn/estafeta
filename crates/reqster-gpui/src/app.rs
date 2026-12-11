@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use reqster_core::{
-    ApiKeyLocation, Auth, BodyMode, Collection, Environment, FormField, FormFieldKind,
+    ApiKeyLocation, Auth, BodyMode, Collection, Environment, Folder, FormField, FormFieldKind,
     HistoryEntry, HttpClient, Item, KeyValue, Method, RawLang, Request, RequestKind, ResponseData,
-    VarScope, Workspace, curl, grpc, intercambio, script, store, ws,
+    VarScope, Workspace, codegen, curl, grpc, intercambio, script, store, ws,
 };
 use gpui_kit::component::{
     WindowExt as _,
@@ -167,6 +167,10 @@ pub struct Reqster {
     pub focus: FocusHandle,
     pub ws: Workspace,
     pub ws_path: PathBuf,
+    /// Falso si el archivo de datos no se pudo leer ni apartar: no se guarda encima.
+    pub ws_writable: bool,
+    /// Aviso de recuperación para mostrar al abrir.
+    pub startup_notice: Option<String>,
     pub rt: Arc<tokio::runtime::Runtime>,
     pub client: Arc<HttpClient>,
     pub tabs: Vec<Tab>,
@@ -193,6 +197,9 @@ pub struct Reqster {
     pub auth_key: Entity<InputState>,
     pub auth_value: Entity<InputState>,
     pub resp_body: Entity<EditorState>,
+    /// Código generado en el diálogo "Generar código".
+    pub code_view: Entity<EditorState>,
+    pub code_lang: codegen::Lang,
     pub ws_msg: Entity<EditorState>,
     pub grpc_msg: Entity<EditorState>,
     pub grpc_protos: Entity<TextareaState>,
@@ -233,10 +240,13 @@ fn editor(window: &mut Window, cx: &mut App, lang: &str) -> Entity<EditorState> 
 impl Reqster {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ws_path = store::workspace_path();
-        let ws = store::load(&ws_path).unwrap_or_else(|e| {
-            eprintln!("no se pudo leer {}: {e}", ws_path.display());
-            Workspace::default()
-        });
+        let loaded = store::load_or_recover(&ws_path);
+        if let Some(n) = &loaded.notice {
+            eprintln!("{n}");
+        }
+        let ws_writable = loaded.writable;
+        let startup_notice = loaded.notice;
+        let ws = loaded.workspace;
         let rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -265,6 +275,11 @@ impl Reqster {
         let auth_key = input(window, cx, "Nombre (ej. X-API-Key)");
         let auth_value = input(window, cx, "Valor");
         let resp_body = editor(window, cx, "json");
+        let code_view = cx.new(|cx| {
+            let mut s = EditorState::new(window, cx).language("bash");
+            s.set_readonly(true, cx);
+            s
+        });
         let ws_msg = editor(window, cx, "json");
         let grpc_msg = editor(window, cx, "json");
         let pre_script = editor(window, cx, "javascript");
@@ -415,6 +430,8 @@ impl Reqster {
             focus: cx.focus_handle(),
             ws,
             ws_path,
+            ws_writable,
+            startup_notice,
             rt,
             client,
             tabs: vec![Tab::new(Request::default(), None)],
@@ -438,6 +455,8 @@ impl Reqster {
             auth_key,
             auth_value,
             resp_body,
+            code_view,
+            code_lang: codegen::Lang::Curl,
             ws_msg,
             grpc_msg,
             grpc_protos,
@@ -474,6 +493,9 @@ impl Reqster {
     }
 
     pub fn persist(&self) {
+        if !self.ws_writable {
+            return;
+        }
         if let Err(e) = store::save(&self.ws_path, &self.ws) {
             eprintln!("no se pudo guardar el espacio de trabajo: {e}");
         }
@@ -688,6 +710,14 @@ impl Reqster {
                 }
                 return;
             }
+            RequestKind::Sse => {
+                if self.tab().ws_open() {
+                    self.ws_disconnect(cx);
+                } else {
+                    self.sse_connect(window, cx);
+                }
+                return;
+            }
             RequestKind::Grpc => {
                 self.grpc_invoke(window, cx);
                 return;
@@ -794,15 +824,94 @@ impl Reqster {
         cx.notify();
     }
 
-    /// Guarda los scripts de una colección (los del diálogo).
-    pub fn save_collection_scripts(&mut self, cid: Uuid, cx: &mut Context<Self>) {
+    /// Guarda los scripts del diálogo en la colección o en una de sus carpetas.
+    pub fn save_scripts(&mut self, cid: Uuid, folder: Option<Uuid>, cx: &mut Context<Self>) {
         let pre = self.dlg_pre.read(cx).value().to_string();
         let tests = self.dlg_test.read(cx).value().to_string();
         if let Some(c) = self.ws.collection_mut(cid) {
-            c.scripts.pre_request = pre;
-            c.scripts.tests = tests;
+            let scripts = match folder {
+                None => Some(&mut c.scripts),
+                Some(fid) => match c.find_mut(fid) {
+                    Some(Item::Folder(f)) => Some(&mut f.scripts),
+                    _ => None,
+                },
+            };
+            if let Some(sc) = scripts {
+                sc.pre_request = pre;
+                sc.tests = tests;
+                self.persist();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Crea una carpeta vacía al final de la colección y devuelve su id.
+    pub fn new_folder(&mut self, cid: Uuid, name: String, cx: &mut Context<Self>) -> Option<Uuid> {
+        let name = if name.trim().is_empty() { "Nueva carpeta".to_string() } else { name.trim().to_string() };
+        let folder = Folder::new(name);
+        let id = folder.id;
+        let c = self.ws.collection_mut(cid)?;
+        c.items.push(Item::Folder(folder));
+        self.collapsed.remove(&cid);
+        self.persist();
+        cx.notify();
+        Some(id)
+    }
+
+    pub fn rename_folder(&mut self, cid: Uuid, fid: Uuid, name: String, cx: &mut Context<Self>) {
+        if name.trim().is_empty() {
+            return;
+        }
+        if let Some(Item::Folder(f)) = self.ws.collection_mut(cid).and_then(|c| c.find_mut(fid)) {
+            f.name = name.trim().to_string();
             self.persist();
         }
+        cx.notify();
+    }
+
+    /// Agrega una petición nueva dentro de una carpeta y la abre.
+    pub fn add_request_to_folder(&mut self, cid: Uuid, fid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let req = Request::default();
+        if let Some(Item::Folder(f)) = self.ws.collection_mut(cid).and_then(|c| c.find_mut(fid)) {
+            f.items.push(Item::Request(req.clone()));
+        } else {
+            return;
+        }
+        self.collapsed.remove(&cid);
+        self.collapsed.remove(&fid);
+        self.persist();
+        self.open_request(req, Some(cid), window, cx);
+    }
+
+    /// Borra una carpeta con todo lo que tiene. Las pestañas abiertas de sus
+    /// peticiones quedan como peticiones sueltas, sin perder lo escrito.
+    pub fn delete_folder(&mut self, cid: Uuid, fid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.ws.collection_mut(cid) else { return };
+        let Some(Item::Folder(f)) = c.remove(fid) else { return };
+        let mut ids = Vec::new();
+        fn walk(items: &[Item], out: &mut Vec<Uuid>) {
+            for it in items {
+                match it {
+                    Item::Request(r) => out.push(r.id),
+                    Item::Folder(f) => walk(&f.items, out),
+                }
+            }
+        }
+        walk(&f.items, &mut ids);
+        for t in &mut self.tabs {
+            if t.coll == Some(cid) && ids.contains(&t.req.id) {
+                t.coll = None;
+                t.dirty = true;
+            }
+        }
+        self.persist();
+        let n = ids.len();
+        let msg = match n {
+            0 => format!("Carpeta «{}» eliminada.", f.name),
+            1 => format!("Carpeta «{}» eliminada, con 1 petición.", f.name),
+            _ => format!("Carpeta «{}» eliminada, con {n} peticiones.", f.name),
+        };
+        window.push_notification(msg, cx);
         cx.notify();
     }
 
@@ -847,6 +956,29 @@ impl Reqster {
         let s = curl::to_curl(&req, &auth, &self.scope(coll));
         cx.write_to_clipboard(ClipboardItem::new_string(s));
         window.push_notification("Comando cURL copiado.", cx);
+    }
+
+    /// Código para repetir la petición de la pestaña activa.
+    pub fn generated_code(&self, lang: codegen::Lang) -> String {
+        let (req, coll) = (self.tab().req.clone(), self.tab().coll);
+        let auth = self.effective_auth(&req, coll);
+        codegen::generate(lang, &req, &auth, &self.scope(coll))
+    }
+
+    pub fn set_code_lang(&mut self, lang: codegen::Lang, window: &mut Window, cx: &mut Context<Self>) {
+        self.code_lang = lang;
+        let code = self.generated_code(lang);
+        self.code_view.update(cx, |s, cx| {
+            s.set_highlighter(lang.highlight(), cx);
+            s.set_value(code, window, cx);
+        });
+        cx.notify();
+    }
+
+    pub fn copy_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let code = self.generated_code(self.code_lang);
+        cx.write_to_clipboard(ClipboardItem::new_string(code));
+        window.push_notification(format!("Código en {} copiado.", self.code_lang.label()), cx);
     }
 
     pub fn copy_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1174,7 +1306,7 @@ impl Reqster {
                         changes: Vec::new(),
                     };
                     let row = match kind {
-                        RequestKind::WebSocket => RunRow { skipped: true, ..base },
+                        RequestKind::WebSocket | RequestKind::Sse => RunRow { skipped: true, ..base },
                         RequestKind::Grpc => {
                             let scope = vars.scope();
                             match grpc::invoke(req, Some(auth), &scope, &settings, None).await {

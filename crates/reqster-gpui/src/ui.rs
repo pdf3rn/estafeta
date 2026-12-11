@@ -115,6 +115,7 @@ pub fn req_badge(r: &Request) -> (&'static str, Hsla) {
     match r.kind {
         RequestKind::WebSocket => ("WS", palette::cyan()),
         RequestKind::Grpc => ("gRPC", palette::violet()),
+        RequestKind::Sse => ("SSE", palette::teal()),
         RequestKind::Http => (method_short(r.method), method_color(r.method)),
     }
 }
@@ -270,6 +271,9 @@ pub(crate) fn stats_row() -> Div {
 
 impl Render for Reqster {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        if let Some(n) = self.startup_notice.take() {
+            window.push_notification(n, cx);
+        }
         let theme = cx.theme();
         let canvas = theme.sidebar;
         let fg = theme.foreground;
@@ -489,8 +493,9 @@ impl Reqster {
                             .xsmall()
                             .dropdown_menu(move |menu, _, _| {
                                 menu.item(PopupMenuItem::new("Nueva petición").icon(IconName::Plus).on_click(act(&v, move |this, w, cx| this.add_request_to(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Nueva carpeta…").icon(Lucide::FolderPlus).on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::NewFolder(cid), w, cx))))
                                     .item(PopupMenuItem::new("Ejecutar colección…").icon(IconName::Play).on_click(act(&v, move |this, w, cx| this.open_run_setup_dialog(cid, w, cx))))
-                                    .item(PopupMenuItem::new("Scripts de la colección…").icon(Lucide::CodeXml).on_click(act(&v, move |this, w, cx| this.open_collection_scripts_dialog(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Scripts de la colección…").icon(Lucide::CodeXml).on_click(act(&v, move |this, w, cx| this.open_scripts_dialog(cid, None, w, cx))))
                                     .item(PopupMenuItem::new("Variables de la colección…").icon(Lucide::Variable).on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx))))
                                     .item(PopupMenuItem::new("Renombrar…").icon(Lucide::Pencil).on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::Rename(cid), w, cx))))
                                     .item(PopupMenuItem::new("Exportar colección…").icon(Lucide::Download).on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
@@ -523,6 +528,8 @@ impl Reqster {
                 Item::Folder(f) => {
                     let fid = f.id;
                     let open = !self.collapsed.contains(&fid);
+                    let v = view.clone();
+                    let has_scripts = !f.scripts.is_empty();
                     out.push(
                         h_flex()
                             .id(SharedString::from(format!("fold-{fid}")))
@@ -541,7 +548,21 @@ impl Reqster {
                             }))
                             .child(if open { IconName::ChevronDown } else { IconName::ChevronRight })
                             .child(IconName::FolderOpen)
-                            .child(div().truncate().child(f.name.clone()))
+                            .child(div().flex_1().truncate().child(f.name.clone()))
+                            .when(has_scripts, |d| {
+                                d.child(
+                                    div()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child(Icon::new(Lucide::CodeXml).xsmall()),
+                                )
+                            })
+                            .context_menu(move |menu, _, _| {
+                                menu.item(PopupMenuItem::new("Nueva petición").icon(IconName::Plus).on_click(act(&v, move |this, w, cx| this.add_request_to_folder(cid, fid, w, cx))))
+                                    .item(PopupMenuItem::new("Scripts de la carpeta…").icon(Lucide::CodeXml).on_click(act(&v, move |this, w, cx| this.open_scripts_dialog(cid, Some(fid), w, cx))))
+                                    .item(PopupMenuItem::new("Renombrar…").icon(Lucide::Pencil).on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::RenameFolder(cid, fid), w, cx))))
+                                    .separator()
+                                    .item(PopupMenuItem::new("Eliminar carpeta").icon(Lucide::Trash).danger().on_click(act(&v, move |this, w, cx| this.delete_folder(cid, fid, w, cx))))
+                            })
                             .into_any_element(),
                     );
                     if open {
@@ -862,6 +883,11 @@ impl Reqster {
                                 .on_click(act(&v, |this, w, cx| this.set_kind(RequestKind::WebSocket, w, cx))),
                         )
                         .item(
+                            PopupMenuItem::new("Eventos del servidor (SSE)")
+                                .checked(kind == RequestKind::Sse)
+                                .on_click(act(&v, |this, w, cx| this.set_kind(RequestKind::Sse, w, cx))),
+                        )
+                        .item(
                             PopupMenuItem::new("gRPC")
                                 .checked(kind == RequestKind::Grpc)
                                 .on_click(act(&v, |this, w, cx| this.set_kind(RequestKind::Grpc, w, cx))),
@@ -901,6 +927,23 @@ impl Reqster {
                     .min_w(px(112.)).h(px(38.)).flex_none()
                     .tooltip("Conectar (Ctrl+Enter)")
                     .on_click(cx.listener(|this, _, w, cx| this.ws_connect(w, cx)))
+            }
+            .into_any_element(),
+            RequestKind::Sse => if ws_open {
+                Button::new("sse-stop")
+                    .icon(IconName::CircleX)
+                    .label(if ws_connecting { "Cancelar" } else { "Detener" })
+                    .danger()
+                    .min_w(px(112.)).h(px(38.)).flex_none()
+                    .on_click(cx.listener(|this, _, _, cx| this.ws_disconnect(cx)))
+            } else {
+                Button::new("sse-open")
+                    .icon(Lucide::Radio)
+                    .label("Escuchar")
+                    .primary()
+                    .min_w(px(112.)).h(px(38.)).flex_none()
+                    .tooltip("Escuchar eventos (Ctrl+Enter)")
+                    .on_click(cx.listener(|this, _, w, cx| this.sse_connect(w, cx)))
             }
             .into_any_element(),
             RequestKind::Grpc => if sending {
@@ -1015,8 +1058,9 @@ impl Reqster {
                             .icon(IconName::Ellipsis)
                             .ghost()
                             .dropdown_menu(move |menu, _, _| {
-                                let menu = if kind == RequestKind::Http {
+                                let menu = if matches!(kind, RequestKind::Http | RequestKind::Sse) {
                                     menu.item(PopupMenuItem::new("Copiar como cURL").icon(IconName::SquareTerminal).on_click(act(&v, |this, w, cx| this.copy_curl(w, cx))))
+                                        .item(PopupMenuItem::new("Generar código…").icon(Lucide::CodeXml).on_click(act(&v, |this, w, cx| this.open_code_dialog(w, cx))))
                                 } else {
                                     menu
                                 };
@@ -1028,6 +1072,7 @@ impl Reqster {
             .when(kind != RequestKind::Http && self.tab().req.url.trim().is_empty(), |d| {
                 d.child(div().text_xs().text_color(theme.muted_foreground).child(match kind {
                     RequestKind::WebSocket => "Ejemplo: ws://localhost:8080/chat o wss://servidor/ruta",
+                    RequestKind::Sse => "Ejemplo: https://servidor/eventos. Se puede usar cualquier método; el servidor responde con text/event-stream.",
                     _ => "Ejemplo: localhost:50051 (sin cifrar) o grpcs://servidor:443 (con TLS)",
                 }))
             })
@@ -1045,7 +1090,7 @@ impl Reqster {
         match self.tab().req.kind {
             RequestKind::WebSocket => self.render_ws_editor(window, cx).into_any_element(),
             RequestKind::Grpc => self.render_grpc_editor(window, cx).into_any_element(),
-            RequestKind::Http => self.render_http_editor(window, cx).into_any_element(),
+            RequestKind::Http | RequestKind::Sse => self.render_http_editor(window, cx).into_any_element(),
         }
     }
 
@@ -1316,7 +1361,7 @@ impl Reqster {
 
     fn render_response(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
         match self.tab().req.kind {
-            RequestKind::WebSocket => self.render_ws_response(window, cx).into_any_element(),
+            RequestKind::WebSocket | RequestKind::Sse => self.render_ws_response(window, cx).into_any_element(),
             RequestKind::Grpc => self.render_grpc_response(window, cx).into_any_element(),
             RequestKind::Http => self.render_http_response(window, cx).into_any_element(),
         }
@@ -1637,6 +1682,8 @@ pub enum NameDialog {
     NewCollection,
     Rename(Uuid),
     RenameRequest,
+    NewFolder(Uuid),
+    RenameFolder(Uuid, Uuid),
 }
 
 fn footer(view: &WeakEntity<Reqster>, ok: &'static str, f: impl Fn(&mut Reqster, &mut Window, &mut Context<Reqster>) -> bool + 'static) -> impl IntoElement {
@@ -1693,6 +1740,11 @@ impl Reqster {
             NameDialog::NewCollection => ("Nueva colección", String::new()),
             NameDialog::Rename(id) => ("Renombrar colección", self.ws.collection(id).map(|c| c.name.clone()).unwrap_or_default()),
             NameDialog::RenameRequest => ("Renombrar petición", self.tab().req.name.clone()),
+            NameDialog::NewFolder(_) => ("Nueva carpeta", String::new()),
+            NameDialog::RenameFolder(cid, fid) => (
+                "Renombrar carpeta",
+                self.ws.collection(cid).and_then(|c| c.find(fid)).map(|i| i.name().to_string()).unwrap_or_default(),
+            ),
         };
         self.dlg_name.update(cx, |s, cx| {
             s.set_value(current, window, cx);
@@ -1709,6 +1761,10 @@ impl Reqster {
                     match kind {
                         NameDialog::NewCollection => this.new_collection(n, cx),
                         NameDialog::Rename(id) => this.rename_collection(id, n, cx),
+                        NameDialog::NewFolder(cid) => {
+                            this.new_folder(cid, n, cx);
+                        }
+                        NameDialog::RenameFolder(cid, fid) => this.rename_folder(cid, fid, n, cx),
                         NameDialog::RenameRequest => {
                             if !n.trim().is_empty() {
                                 let t = this.tab_mut();
@@ -1720,6 +1776,81 @@ impl Reqster {
                     }
                     true
                 }))
+        });
+    }
+
+    /// Código para repetir la petición en otros lenguajes.
+    pub fn open_code_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        let lang = self.code_lang;
+        self.set_code_lang(lang, window, cx);
+        let view = cx.entity().downgrade();
+        let code = self.code_view.clone();
+        window.open_dialog(cx, move |d, _, cx| {
+            let Some(this) = view.upgrade() else { return d };
+            let selected = this.read(cx).code_lang;
+            let mut langs = v_flex().gap_0p5().w(px(180.)).flex_none();
+            for (i, l) in reqster_core::codegen::Lang::ALL.into_iter().enumerate() {
+                let on = selected == l;
+                let v = view.clone();
+                langs = langs.child(
+                    div()
+                        .id(("code-lang", i))
+                        .px_3()
+                        .py_1p5()
+                        .rounded(px(6.))
+                        .text_sm()
+                        .cursor_pointer()
+                        .when(on, |d| d.bg(cx.theme().list_active).font_weight(FontWeight::MEDIUM))
+                        .when(!on, |d| d.text_color(cx.theme().muted_foreground).hover(|s| s.bg(cx.theme().list_hover)))
+                        .child(l.label())
+                        .on_click(move |_, w, cx| {
+                            let _ = v.update(cx, |this, cx| this.set_code_lang(l, w, cx));
+                        }),
+                );
+            }
+            let theme = cx.theme();
+            d.title("Generar código")
+                .w(px(860.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.muted_foreground)
+                                .child("Con las variables del entorno activo ya reemplazadas y la autorización incluida."),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_3()
+                                .items_start()
+                                .child(langs)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .h(px(380.))
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .border_color(theme.border)
+                                        .overflow_hidden()
+                                        .child(Editor::new(&code).h(relative(1.))),
+                                ),
+                        ),
+                )
+                .footer({
+                    let v = view.clone();
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .w_full()
+                        .child(Button::new("code-close").label("Cerrar").on_click(|_, w, cx| w.close_dialog(cx)))
+                        .child(Button::new("code-copy").icon(IconName::Copy).label("Copiar").primary().on_click(
+                            move |_, w, cx| {
+                                let _ = v.update(cx, |this, cx| this.copy_code(w, cx));
+                            },
+                        ))
+                })
         });
     }
 
@@ -1953,10 +2084,25 @@ impl Reqster {
         }
     }
 
-    /// Scripts que corren antes y después de cada petición de la colección.
-    pub fn open_collection_scripts_dialog(&mut self, cid: Uuid, window: &mut Window, cx: &mut Cx) {
+    /// Scripts que corren antes y después de cada petición de la colección,
+    /// o de una de sus carpetas.
+    pub fn open_scripts_dialog(&mut self, cid: Uuid, folder: Option<Uuid>, window: &mut Window, cx: &mut Cx) {
         let Some(c) = self.ws.collection(cid) else { return };
-        let (name, sc) = (c.name.clone(), c.scripts.clone());
+        let (name, sc, hint) = match folder {
+            None => (
+                c.name.clone(),
+                c.scripts.clone(),
+                "Corren en cada petición de la colección, antes que los de sus carpetas y los de la propia petición.",
+            ),
+            Some(fid) => match c.find(fid) {
+                Some(Item::Folder(f)) => (
+                    f.name.clone(),
+                    f.scripts.clone(),
+                    "Corren en cada petición de esta carpeta, después de los de la colección y antes que los de la propia petición.",
+                ),
+                _ => return,
+            },
+        };
         self.dlg_pre.update(cx, |s, cx| s.set_value(sc.pre_request, window, cx));
         self.dlg_test.update(cx, |s, cx| s.set_value(sc.tests, window, cx));
         let view = cx.entity().downgrade();
@@ -1980,7 +2126,7 @@ impl Reqster {
                             div()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("Corren en cada petición de la colección, antes que los de la propia petición."),
+                                .child(hint),
                         )
                         .child(field_label("Antes de enviar", cx))
                         .child(box_(&pre, cx))
@@ -1988,7 +2134,7 @@ impl Reqster {
                         .child(box_(&test, cx)),
                 )
                 .footer(footer(&view, "Guardar", move |this, _, cx| {
-                    this.save_collection_scripts(cid, cx);
+                    this.save_scripts(cid, folder, cx);
                     true
                 }))
         });
@@ -2035,6 +2181,7 @@ impl Reqster {
                         let (label, color) = match r.kind {
                             RequestKind::WebSocket => ("WS", palette::cyan()),
                             RequestKind::Grpc => ("gRPC", palette::violet()),
+                            RequestKind::Sse => ("SSE", palette::teal()),
                             RequestKind::Http => (method_short(r.method), method_color(r.method)),
                         };
                         div().w(px(48.)).text_xs().font_weight(FontWeight::BOLD).text_color(color).child(label)

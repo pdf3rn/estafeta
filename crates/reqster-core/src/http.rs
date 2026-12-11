@@ -48,6 +48,9 @@ fn describe(e: &reqwest::Error) -> String {
 #[derive(Clone)]
 pub struct HttpClient {
     client: reqwest::Client,
+    /// Igual que `client` pero sin tiempo máximo total, para respuestas que
+    /// llegan de a poco (eventos del servidor). Comparte las cookies.
+    stream_client: reqwest::Client,
     settings: Settings,
 }
 
@@ -58,23 +61,34 @@ impl HttpClient {
         } else {
             reqwest::redirect::Policy::none()
         };
-        let mut b = reqwest::Client::builder()
-            .cookie_store(true)
-            .redirect(redirect)
-            .connect_timeout(Duration::from_secs(settings.timeout_secs.clamp(1, 30)))
-            .tls_danger_accept_invalid_certs(!settings.verify_tls)
-            .user_agent(concat!("Reqster/", env!("CARGO_PKG_VERSION")));
-        if settings.timeout_secs > 0 {
-            b = b.timeout(Duration::from_secs(settings.timeout_secs));
-        }
-        if !settings.proxy.trim().is_empty() {
-            let p = reqwest::Proxy::all(settings.proxy.trim())
-                .map_err(|e| HttpError::Client(e.to_string()))?;
-            b = b.proxy(p);
-        }
-        let client = b.build().map_err(|e| HttpError::Client(e.to_string()))?;
+        let jar = std::sync::Arc::new(reqwest::cookie::Jar::default());
+        let builder = |redirect: reqwest::redirect::Policy, total_timeout: bool| -> Result<reqwest::Client, HttpError> {
+            let mut b = reqwest::Client::builder()
+                .cookie_provider(jar.clone())
+                .redirect(redirect)
+                .connect_timeout(Duration::from_secs(settings.timeout_secs.clamp(1, 30)))
+                .tls_danger_accept_invalid_certs(!settings.verify_tls)
+                .user_agent(concat!("Reqster/", env!("CARGO_PKG_VERSION")));
+            if total_timeout && settings.timeout_secs > 0 {
+                b = b.timeout(Duration::from_secs(settings.timeout_secs));
+            }
+            if !settings.proxy.trim().is_empty() {
+                let p = reqwest::Proxy::all(settings.proxy.trim())
+                    .map_err(|e| HttpError::Client(e.to_string()))?;
+                b = b.proxy(p);
+            }
+            b.build().map_err(|e| HttpError::Client(e.to_string()))
+        };
+        let stream_redirect = if settings.follow_redirects {
+            reqwest::redirect::Policy::limited(settings.max_redirects)
+        } else {
+            reqwest::redirect::Policy::none()
+        };
+        let client = builder(redirect, true)?;
+        let stream_client = builder(stream_redirect, false)?;
         Ok(Self {
             client,
+            stream_client,
             settings: settings.clone(),
         })
     }
@@ -91,33 +105,8 @@ impl HttpClient {
         auth: Option<&Auth>,
         scope: &VarScope,
     ) -> Result<ResponseData, HttpError> {
-        let prepared = prepare(req, auth, scope)?;
-        let method = reqwest::Method::from_bytes(prepared.method.as_bytes())
-            .map_err(|_| HttpError::Request("método inválido".into()))?;
-
-        let mut rb = self
-            .client
-            .request(method, prepared.url.clone())
-            .headers(prepared.headers.clone());
-        if let Some((u, p)) = &prepared.basic {
-            rb = rb.basic_auth(u, Some(p));
-        }
-        rb = match prepared.body {
-            PreparedBody::None => rb,
-            PreparedBody::Bytes(b) => rb.body(b),
-            PreparedBody::Multipart(parts) => {
-                let mut form = reqwest::multipart::Form::new();
-                for p in parts {
-                    form = match p {
-                        MultipartPart::Text(k, v) => form.text(k, v),
-                        MultipartPart::File(k, name, bytes) => {
-                            form.part(k, reqwest::multipart::Part::bytes(bytes).file_name(name))
-                        }
-                    };
-                }
-                rb.multipart(form)
-            }
-        };
+        let mut prepared = prepare(req, auth, scope)?;
+        let rb = build_request(&self.client, &mut prepared)?;
 
         let start = Instant::now();
         let resp = rb.send().await.map_err(|e| HttpError::Request(describe(&e)))?;
@@ -169,6 +158,59 @@ impl HttpClient {
             },
         })
     }
+}
+
+fn build_request(client: &reqwest::Client, prepared: &mut Prepared) -> Result<reqwest::RequestBuilder, HttpError> {
+    let method = reqwest::Method::from_bytes(prepared.method.as_bytes())
+        .map_err(|_| HttpError::Request("método inválido".into()))?;
+    let mut rb = client.request(method, prepared.url.clone()).headers(prepared.headers.clone());
+    if let Some((u, p)) = &prepared.basic {
+        rb = rb.basic_auth(u, Some(p));
+    }
+    Ok(match std::mem::replace(&mut prepared.body, PreparedBody::None) {
+        PreparedBody::None => rb,
+        PreparedBody::Bytes(b) => rb.body(b),
+        PreparedBody::Multipart(parts) => {
+            let mut form = reqwest::multipart::Form::new();
+            for p in parts {
+                form = match p {
+                    MultipartPart::Text(k, v) => form.text(k, v),
+                    MultipartPart::File(k, name, bytes) => {
+                        form.part(k, reqwest::multipart::Part::bytes(bytes).file_name(name))
+                    }
+                };
+            }
+            rb.multipart(form)
+        }
+    })
+}
+
+impl HttpClient {
+    /// Envía la petición y devuelve la respuesta sin leer el cuerpo, con el
+    /// cliente sin tiempo máximo total. Lo usan los eventos del servidor.
+    pub async fn send_streaming(
+        &self,
+        req: &Request,
+        auth: Option<&Auth>,
+        scope: &VarScope,
+        extra_headers: &[(&str, &str)],
+    ) -> Result<reqwest::Response, HttpError> {
+        let mut prepared = prepare(req, auth, scope)?;
+        for (k, v) in extra_headers {
+            let name = HeaderName::from_bytes(k.as_bytes()).map_err(|_| HttpError::InvalidHeader(k.to_string()))?;
+            if !prepared.headers.contains_key(&name) {
+                let val = HeaderValue::from_str(v).map_err(|_| HttpError::InvalidHeader(k.to_string()))?;
+                prepared.headers.insert(name, val);
+            }
+        }
+        let rb = build_request(&self.stream_client, &mut prepared)?;
+        rb.send().await.map_err(|e| HttpError::Request(describe(&e)))
+    }
+}
+
+/// Descripción legible de un error de reqwest.
+pub fn describe_error(e: &reqwest::Error) -> String {
+    describe(e)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

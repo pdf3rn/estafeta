@@ -242,7 +242,7 @@ pub struct Body {
     pub graphql_variables: String,
 }
 
-/// Tipo de petición: HTTP clásico, WebSocket o gRPC.
+/// Tipo de petición: HTTP clásico, WebSocket, gRPC o eventos del servidor (SSE).
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RequestKind {
@@ -250,6 +250,8 @@ pub enum RequestKind {
     Http,
     WebSocket,
     Grpc,
+    /// Eventos enviados por el servidor: una petición HTTP que se queda abierta.
+    Sse,
 }
 
 impl RequestKind {
@@ -258,6 +260,7 @@ impl RequestKind {
             RequestKind::Http => "HTTP",
             RequestKind::WebSocket => "WebSocket",
             RequestKind::Grpc => "gRPC",
+            RequestKind::Sse => "SSE",
         }
     }
 
@@ -717,6 +720,54 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    /// Da un id nuevo a cada colección, carpeta, petición o entorno que
+    /// repita uno ya usado (puede pasar con archivos editados a mano o
+    /// copiados). Sin esto, la app confunde dos peticiones con el mismo id.
+    /// Devuelve cuántos ids cambió.
+    pub fn ensure_unique_ids(&mut self) -> usize {
+        fn walk(items: &mut [Item], seen: &mut std::collections::HashSet<Uuid>, fixed: &mut usize) {
+            for it in items {
+                match it {
+                    Item::Request(r) => {
+                        if !seen.insert(r.id) {
+                            r.id = Uuid::new_v4();
+                            seen.insert(r.id);
+                            *fixed += 1;
+                        }
+                    }
+                    Item::Folder(f) => {
+                        if !seen.insert(f.id) {
+                            f.id = Uuid::new_v4();
+                            seen.insert(f.id);
+                            *fixed += 1;
+                        }
+                        walk(&mut f.items, seen, fixed);
+                    }
+                }
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        let mut fixed = 0;
+        for c in &mut self.collections {
+            if !seen.insert(c.id) {
+                c.id = Uuid::new_v4();
+                seen.insert(c.id);
+                fixed += 1;
+            }
+            walk(&mut c.items, &mut seen, &mut fixed);
+        }
+        let mut env_seen = std::collections::HashSet::new();
+        for e in &mut self.environments {
+            // el entorno activo sigue siendo el primero con ese id
+            if !env_seen.insert(e.id) {
+                e.id = Uuid::new_v4();
+                env_seen.insert(e.id);
+                fixed += 1;
+            }
+        }
+        fixed
+    }
+
     pub fn active_env(&self) -> Option<&Environment> {
         let id = self.active_environment?;
         self.environments.iter().find(|e| e.id == id)
@@ -742,6 +793,25 @@ impl Workspace {
 #[cfg(test)]
 mod kind_tests {
     use super::*;
+
+    #[test]
+    fn repeated_ids_are_replaced() {
+        let r = Request::new(Method::Get, "http://a");
+        let mut f = Folder::new("f");
+        f.items.push(Item::Request(r.clone()));
+        let mut c = Collection::new("c");
+        c.items.push(Item::Request(r.clone()));
+        c.items.push(Item::Folder(f));
+        c.items.push(Item::Request(r.clone()));
+        let mut ws = Workspace { collections: vec![c], ..Default::default() };
+        assert_eq!(ws.ensure_unique_ids(), 2);
+        let ids: Vec<Uuid> = ws.collections[0].requests().iter().map(|(_, r)| r.id).collect();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(ids[0], r.id, "el primero conserva su id");
+        assert!(ids[1] != ids[0] && ids[2] != ids[0] && ids[1] != ids[2]);
+        assert_eq!(ws.ensure_unique_ids(), 0);
+    }
+
 
     #[test]
     fn realtime_requests_survive_a_save() {
