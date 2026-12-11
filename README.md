@@ -1,3 +1,5 @@
+<img src="crates/estafeta-gpui/assets/icon/estafeta-128.png" width="96" alt="Ícono de Estafeta">
+
 # Estafeta
 
 Cliente de APIs de escritorio, alternativa a Postman, hecho en Rust.
@@ -87,6 +89,8 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
   El proxy (o `HTTPS_PROXY` / `NO_PROXY` del sistema) vale también para
   WebSocket y gRPC.
 - Tema oscuro y claro.
+- Ícono propio en la ventana y el menú de aplicaciones, e íconos en pestañas,
+  botones y menús.
 
 **Terminal** (`estafeta-cli`): mismas funciones de envío para scripts y CI.
 
@@ -111,6 +115,22 @@ Los binarios quedan en `target/release/`:
 
 - `estafeta`: la aplicación de escritorio.
 - `estafeta-cli`: la herramienta de terminal.
+
+### Instalar en Linux con ícono y acceso en el menú
+
+```bash
+cargo build --release
+./packaging/linux/instalar.sh
+```
+
+Copia el binario a `~/.local/bin`, el ícono a `~/.local/share/icons` y el
+archivo `.desktop` a `~/.local/share/applications`, así Estafeta aparece en el
+menú de aplicaciones y en la barra de tareas con su ícono. No pide permisos de
+administrador. La ventana también trae el ícono adentro, así que en X11 se ve
+aunque no lo instales.
+
+Los íconos están en `crates/estafeta-gpui/assets/icon/`: el original en SVG,
+PNG de 16 a 512 px y un `.ico` para Windows.
 
 ## Uso de la aplicación
 
@@ -190,11 +210,15 @@ crates/
   estafeta-core   modelo, variables, cliente HTTP, WebSocket, gRPC, Postman, cURL, guardado
   estafeta-gpui   aplicación de escritorio (GPUI)
   estafeta-cli    herramienta de terminal
+packaging/linux   archivo .desktop e instalador con el ícono
 ```
 
 `cargo test -p estafeta-core` corre las pruebas del núcleo.
 
-## Tipografía
+## Tipografía e íconos
+
+Los íconos de la interfaz son de [Lucide](https://lucide.dev) (licencia ISC).
+El ícono de la app usa la flecha de envío de Lucide sobre un fondo propio.
 
 La app trae adentro la tipografía Inter (archivos en
 `crates/estafeta-gpui/assets/fonts`), así se ve igual en cualquier sistema.

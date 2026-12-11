@@ -8,7 +8,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, Textarea},
     scroll::ScrollableElement as _,
-    tab::{Tab, TabBar},
+    tab::TabBar,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -16,11 +16,12 @@ use gpui_kit::*;
 
 use crate::app::*;
 use crate::palette;
-use crate::ui::{empty_state, error_state, field_label, grpc_code_color, human_size, kv_list, loading_state, meta_line, stats_row, status_pill};
+use gpui_kit::assets::IconName as Lucide;
+use crate::ui::{itab, empty_state, error_state, field_label, grpc_code_color, human_size, kv_list, loading_state, meta_line, stats_row, status_pill};
 
 type Cx<'a> = Context<'a, Estafeta>;
 
-fn tabs_shell(id: &'static str, selected: usize, labels: Vec<String>, cx: &mut Cx, resp: bool) -> TabBar {
+fn tabs_shell(id: &'static str, selected: usize, labels: Vec<(Lucide, String)>, cx: &mut Cx, resp: bool) -> TabBar {
     let mut bar = TabBar::new(id).underline().small().selected_index(selected).on_click(cx.listener(
         move |this, ix: &usize, _, cx| {
             if resp {
@@ -31,8 +32,8 @@ fn tabs_shell(id: &'static str, selected: usize, labels: Vec<String>, cx: &mut C
             cx.notify();
         },
     ));
-    for l in labels {
-        bar = bar.child(Tab::new().label(l));
+    for (icon, l) in labels {
+        bar = bar.child(itab(icon, l));
     }
     bar
 }
@@ -59,6 +60,7 @@ impl Estafeta {
                             .gap_2()
                             .child(
                                 Button::new(SharedString::from(format!("ws-saved-send-{ix}")))
+                                    .icon(Lucide::SendHorizontal)
                                     .label("Enviar")
                                     .xsmall()
                                     .outline()
@@ -92,6 +94,7 @@ impl Estafeta {
                             .gap_2()
                             .child(
                                 Button::new("ws-send")
+                                    .icon(Lucide::SendHorizontal)
                                     .label("Enviar mensaje")
                                     .primary()
                                     .small()
@@ -101,6 +104,7 @@ impl Estafeta {
                             )
                             .child(
                                 Button::new("ws-save-msg")
+                                    .icon(Lucide::BookmarkPlus)
                                     .label("Guardar mensaje")
                                     .small()
                                     .outline()
@@ -125,7 +129,7 @@ impl Estafeta {
             .child(tabs_shell(
                 "ws-req-tabs",
                 section,
-                vec!["Mensaje".into(), count("Encabezados", n_headers), "Autorización".into(), count("Params", n_params)],
+                vec![(Lucide::MessageSquare, "Mensaje".into()), (Lucide::List, count("Encabezados", n_headers)), (Lucide::KeyRound, "Autorización".into()), (Lucide::SlidersHorizontal, count("Params", n_params))],
                 cx,
                 false,
             ))
@@ -172,7 +176,7 @@ impl Estafeta {
             .child(meta_line(meta, cx))
             .child(div().flex_1())
             .child(Button::new("ws-copy").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.ws_copy_log(w, cx))))
-            .child(Button::new("ws-clear").label("Limpiar").xsmall().ghost().on_click(cx.listener(|this, _, _, cx| this.ws_clear(cx))));
+            .child(Button::new("ws-clear").icon(Lucide::Eraser).label("Limpiar").xsmall().ghost().on_click(cx.listener(|this, _, _, cx| this.ws_clear(cx))));
 
         let content: AnyElement = if section == 0 {
             if n == 0 && connecting {
@@ -240,7 +244,7 @@ impl Estafeta {
             .gap_1()
             .child(stats)
             .when_some(failure, |d, e| d.child(div().text_color(theme.danger).child(e)))
-            .child(tabs_shell("ws-resp-tabs", section, vec![format!("Mensajes ({n})"), format!("Encabezados de conexión ({n_hs})")], cx, true))
+            .child(tabs_shell("ws-resp-tabs", section, vec![(Lucide::MessagesSquare, format!("Mensajes ({n})")), (Lucide::List, format!("Encabezados de conexión ({n_hs})"))], cx, true))
             .child(div().id("ws-resp-content").flex_1().min_h_0().pb_2().overflow_y_scrollbar().child(content))
     }
 
@@ -278,6 +282,7 @@ impl Estafeta {
                             .child(div().flex_1().text_xs().text_color(muted).child(info))
                             .child(
                                 Button::new("grpc-template")
+                                    .icon(Lucide::WandSparkles)
                                     .label("Armar ejemplo")
                                     .xsmall()
                                     .outline()
@@ -315,6 +320,7 @@ impl Estafeta {
                         .child(
                             h_flex().gap_2().child(
                                 Button::new("grpc-add-proto")
+                                    .icon(IconName::Plus)
                                     .label("Agregar .proto…")
                                     .small()
                                     .outline()
@@ -329,6 +335,7 @@ impl Estafeta {
                         .gap_2()
                         .child(
                             Button::new("grpc-load")
+                                .icon(IconName::RefreshCw)
                                 .label("Cargar métodos")
                                 .small()
                                 .primary()
@@ -345,10 +352,10 @@ impl Estafeta {
                 "grpc-req-tabs",
                 section,
                 vec![
-                    "Mensaje".into(),
-                    if n_headers > 0 { format!("Metadatos ({n_headers})") } else { "Metadatos".into() },
-                    "Autorización".into(),
-                    "Definición".into(),
+                    (Lucide::Braces, "Mensaje".into()),
+                    (Lucide::List, if n_headers > 0 { format!("Metadatos ({n_headers})") } else { "Metadatos".into() }),
+                    (Lucide::KeyRound, "Autorización".into()),
+                    (Lucide::FileCode, "Definición".into()),
                 ],
                 cx,
                 false,
@@ -431,7 +438,7 @@ impl Estafeta {
             .child(tabs_shell(
                 "grpc-resp-tabs",
                 section,
-                vec![format!("Respuesta ({n_msgs})"), format!("Metadatos ({n_h})"), format!("Trailers ({n_t})")],
+                vec![(Lucide::Braces, format!("Respuesta ({n_msgs})")), (Lucide::List, format!("Metadatos ({n_h})")), (Lucide::ListEnd, format!("Trailers ({n_t})"))],
                 cx,
                 true,
             ))

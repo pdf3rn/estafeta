@@ -25,6 +25,58 @@ use gpui_kit::assets::IconName as Lucide;
 
 type Cx<'a> = Context<'a, Estafeta>;
 
+/// Logo de la app (el mismo ícono que usa la ventana), para el encabezado.
+fn app_logo() -> std::sync::Arc<Image> {
+    static LOGO: std::sync::LazyLock<std::sync::Arc<Image>> = std::sync::LazyLock::new(|| {
+        std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/icon/estafeta-56.png").to_vec()))
+    });
+    LOGO.clone()
+}
+
+/// Control segmentado con ícono y texto en cada opción. Cada opción toma el
+/// ancho de su texto y reparte el sobrante, así "Colecciones" no se corta.
+pub(crate) fn seg_control(
+    id: &'static str,
+    items: &[(Lucide, &'static str)],
+    selected: usize,
+    on_select: fn(&mut Estafeta, usize, &mut Cx),
+    cx: &mut Cx,
+) -> impl IntoElement {
+    let theme = cx.theme();
+    let (bar, active_bg, active_fg, idle_fg, fg) =
+        (theme.tab_bar_segmented, theme.background, theme.tab_active_foreground, theme.muted_foreground, theme.foreground);
+    let mut row = h_flex().w_full().p(px(2.)).gap(px(2.)).rounded(px(7.)).bg(bar);
+    for (ix, (icon, label)) in items.iter().enumerate() {
+        let on = ix == selected;
+        row = row.child(
+            h_flex()
+                .id((id, ix))
+                .flex_grow(1.)
+                .h(px(24.))
+                .px(px(6.))
+                .gap(px(5.))
+                .justify_center()
+                .rounded(px(5.))
+                .text_xs()
+                .font_weight(if on { FontWeight::MEDIUM } else { FontWeight::NORMAL })
+                .text_color(if on { active_fg } else { idle_fg })
+                .when(on, |d| d.bg(active_bg).shadow_xs())
+                .when(!on, |d| d.cursor_pointer().hover(move |d| d.text_color(fg)))
+                .child(Icon::new(*icon).xsmall())
+                .child(*label)
+                .on_click(cx.listener(move |this, _, _, cx| on_select(this, ix, cx))),
+        );
+    }
+    row
+}
+
+/// Pestaña con ícono a la izquierda del texto.
+pub(crate) fn itab(icon: Lucide, label: impl Into<SharedString>) -> Tab {
+    Tab::new()
+        .label(label)
+        .prefix(div().pl(px(8.)).flex().items_center().child(Icon::new(icon).xsmall()))
+}
+
 /// Convierte una acción sobre la vista en un manejador de clic que sirve en
 /// menús y diálogos (donde no hay `cx.listener`).
 pub(crate) fn act(
@@ -261,7 +313,6 @@ impl Estafeta {
 
     fn render_topbar(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        let theme = cx.theme();
         let env_label = self
             .ws
             .active_env()
@@ -278,15 +329,7 @@ impl Estafeta {
                 h_flex()
                     .gap_2p5()
                     .child(
-                        div()
-                            .size(px(26.))
-                            .rounded(px(7.))
-                            .bg(theme.primary)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(theme.primary_foreground)
-                            .child(Icon::new(Lucide::SendHorizontal).small()),
+                        img(app_logo()).size(px(28.)).flex_none(),
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child("Estafeta")),
             )
@@ -331,7 +374,7 @@ impl Estafeta {
                             );
                         }
                         menu.separator().item(
-                            PopupMenuItem::new("Nuevo entorno…")
+                            PopupMenuItem::new("Nuevo entorno…").icon(IconName::Plus)
                                 .on_click(act(&view, |this, w, cx| this.open_env_dialog(EnvTarget::New, w, cx))),
                         )
                     }),
@@ -369,18 +412,16 @@ impl Estafeta {
             .bg(theme.sidebar)
             .child(
                 div().px_3().pt_1().pb_2().child(
-                    TabBar::new("side-tabs")
-                        .segmented()
-                        .xsmall()
-                        .w_full()
-                        .selected_index(self.side_section)
-                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                            this.side_section = *ix;
+                    seg_control(
+                        "side-tabs",
+                        &[(Lucide::Library, "Colecciones"), (Lucide::Earth, "Entornos"), (Lucide::Clock, "Historial")],
+                        self.side_section,
+                        |this, ix, cx| {
+                            this.side_section = ix;
                             cx.notify();
-                        }))
-                        .child(Tab::new().label("Colecciones").flex_1())
-                        .child(Tab::new().label("Entornos").flex_1())
-                        .child(Tab::new().label("Historial").flex_1()),
+                        },
+                        cx,
+                    ),
                 ),
             )
             .child(
@@ -407,6 +448,7 @@ impl Estafeta {
                     .child("Creá una o importá un archivo de Postman.")
                     .child(
                         Button::new("empty-import")
+                            .icon(Lucide::Import)
                             .label("Importar")
                             .small()
                             .on_click(cx.listener(|this, _, w, cx| this.open_import_dialog(w, cx))),
@@ -446,14 +488,14 @@ impl Estafeta {
                             .ghost()
                             .xsmall()
                             .dropdown_menu(move |menu, _, _| {
-                                menu.item(PopupMenuItem::new("Nueva petición").on_click(act(&v, move |this, w, cx| this.add_request_to(cid, w, cx))))
-                                    .item(PopupMenuItem::new("Ejecutar colección…").on_click(act(&v, move |this, w, cx| this.open_run_setup_dialog(cid, w, cx))))
-                                    .item(PopupMenuItem::new("Scripts de la colección…").on_click(act(&v, move |this, w, cx| this.open_collection_scripts_dialog(cid, w, cx))))
-                                    .item(PopupMenuItem::new("Variables de la colección…").on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx))))
-                                    .item(PopupMenuItem::new("Renombrar…").on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::Rename(cid), w, cx))))
-                                    .item(PopupMenuItem::new("Exportar a Postman…").on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
+                                menu.item(PopupMenuItem::new("Nueva petición").icon(IconName::Plus).on_click(act(&v, move |this, w, cx| this.add_request_to(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Ejecutar colección…").icon(IconName::Play).on_click(act(&v, move |this, w, cx| this.open_run_setup_dialog(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Scripts de la colección…").icon(Lucide::CodeXml).on_click(act(&v, move |this, w, cx| this.open_collection_scripts_dialog(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Variables de la colección…").icon(Lucide::Variable).on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx))))
+                                    .item(PopupMenuItem::new("Renombrar…").icon(Lucide::Pencil).on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::Rename(cid), w, cx))))
+                                    .item(PopupMenuItem::new("Exportar a Postman…").icon(Lucide::Download).on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
                                     .separator()
-                                    .item(PopupMenuItem::new("Eliminar").danger().on_click(act(&v, move |this, w, cx| this.delete_collection(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Eliminar").icon(Lucide::Trash).danger().on_click(act(&v, move |this, w, cx| this.delete_collection(cid, w, cx))))
                             }),
                     ),
             );
@@ -533,8 +575,8 @@ impl Estafeta {
                             )
                             .child(div().flex_1().truncate().child(r.name.clone()))
                             .context_menu(move |menu, _, _| {
-                                menu.item(PopupMenuItem::new("Duplicar").on_click(act(&v, move |this, _, cx| this.duplicate_item(cid, rid, cx))))
-                                    .item(PopupMenuItem::new("Eliminar").danger().on_click(act(&v, move |this, _, cx| this.delete_item(cid, rid, cx))))
+                                menu.item(PopupMenuItem::new("Duplicar").icon(Lucide::CopyPlus).on_click(act(&v, move |this, _, cx| this.duplicate_item(cid, rid, cx))))
+                                    .item(PopupMenuItem::new("Eliminar").icon(Lucide::Trash).danger().on_click(act(&v, move |this, _, cx| this.delete_item(cid, rid, cx))))
                             })
                             .into_any_element(),
                     );
@@ -554,6 +596,7 @@ impl Estafeta {
                 .gap_2()
                 .child(
                     Button::new("env-new")
+                        .icon(IconName::Plus)
                         .label("Nuevo entorno")
                         .icon(IconName::Plus)
                         .small()
@@ -561,6 +604,7 @@ impl Estafeta {
                 )
                 .child(
                     Button::new("env-globals")
+                        .icon(IconName::Globe)
                         .label("Globales")
                         .small()
                         .ghost()
@@ -600,8 +644,8 @@ impl Estafeta {
                     .child(div().flex_1().truncate().child(e.name.clone()))
                     .child(div().text_xs().text_color(muted).child(format!("{} var.", e.variables.len())))
                     .context_menu(move |menu, _, _| {
-                        menu.item(PopupMenuItem::new("Editar…").on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx))))
-                            .item(PopupMenuItem::new("Eliminar").danger().on_click(act(&v, move |this, _, cx| this.delete_env(id, cx))))
+                        menu.item(PopupMenuItem::new("Editar…").icon(Lucide::Pencil).on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx))))
+                            .item(PopupMenuItem::new("Eliminar").icon(Lucide::Trash).danger().on_click(act(&v, move |this, _, cx| this.delete_env(id, cx))))
                     }),
             );
         }
@@ -618,6 +662,7 @@ impl Estafeta {
         list = list.child(
             h_flex().px_2().pb_1().child(div().flex_1()).child(
                 Button::new("hist-clear")
+                    .icon(Lucide::Trash)
                     .label("Borrar historial")
                     .xsmall()
                     .ghost()
@@ -833,6 +878,7 @@ impl Estafeta {
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
             } else {
                 Button::new("send")
+                    .icon(Lucide::SendHorizontal)
                     .label("Enviar")
                     .primary()
                     .w(px(112.)).h(px(38.))
@@ -842,12 +888,14 @@ impl Estafeta {
             .into_any_element(),
             RequestKind::WebSocket => if ws_open {
                 Button::new("ws-close")
+                    .icon(Lucide::Unplug)
                     .label(if ws_connecting { "Cancelar" } else { "Desconectar" })
                     .danger()
                     .w(px(112.)).h(px(38.))
                     .on_click(cx.listener(|this, _, _, cx| this.ws_disconnect(cx)))
             } else {
                 Button::new("ws-open")
+                    .icon(Lucide::Plug)
                     .label("Conectar")
                     .primary()
                     .w(px(112.)).h(px(38.))
@@ -863,6 +911,7 @@ impl Estafeta {
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
             } else {
                 Button::new("invoke")
+                    .icon(IconName::Play)
                     .label("Invocar")
                     .primary()
                     .w(px(112.)).h(px(38.))
@@ -949,6 +998,7 @@ impl Estafeta {
                     .child(action)
                     .child(
                         Button::new("save")
+                            .icon(Lucide::Save)
                             .label("Guardar")
                             .outline()
                             .h(px(38.))
@@ -966,12 +1016,12 @@ impl Estafeta {
                             .ghost()
                             .dropdown_menu(move |menu, _, _| {
                                 let menu = if kind == RequestKind::Http {
-                                    menu.item(PopupMenuItem::new("Copiar como cURL").on_click(act(&v, |this, w, cx| this.copy_curl(w, cx))))
+                                    menu.item(PopupMenuItem::new("Copiar como cURL").icon(IconName::SquareTerminal).on_click(act(&v, |this, w, cx| this.copy_curl(w, cx))))
                                 } else {
                                     menu
                                 };
-                                menu.item(PopupMenuItem::new("Guardar como…").on_click(act(&v, |this, w, cx| this.open_save_dialog(w, cx))))
-                                    .item(PopupMenuItem::new("Renombrar…").on_click(act(&v, |this, w, cx| this.open_name_dialog(NameDialog::RenameRequest, w, cx))))
+                                menu.item(PopupMenuItem::new("Guardar como…").icon(Lucide::Save).on_click(act(&v, |this, w, cx| this.open_save_dialog(w, cx))))
+                                    .item(PopupMenuItem::new("Renombrar…").icon(Lucide::Pencil).on_click(act(&v, |this, w, cx| this.open_name_dialog(NameDialog::RenameRequest, w, cx))))
                             })
                     }),
             )
@@ -1037,17 +1087,24 @@ impl Estafeta {
                         this.req_section = *ix;
                         cx.notify();
                     }))
-                    .child(Tab::new().label(count("Params", n_params)))
-                    .child(Tab::new().label("Autorización"))
-                    .child(Tab::new().label(count("Encabezados", n_headers)))
-                    .child(Tab::new().label(body_label))
-                    .child(Tab::new().label(count("Scripts", n_scripts))),
+                    .child(itab(Lucide::SlidersHorizontal, count("Params", n_params)))
+                    .child(itab(Lucide::KeyRound, "Autorización"))
+                    .child(itab(Lucide::List, count("Encabezados", n_headers)))
+                    .child(itab(Lucide::Braces, body_label))
+                    .child(itab(Lucide::CodeXml, count("Scripts", n_scripts))),
             )
             .child(body)
     }
 
     /// Scripts de la petición: el previo y el de pruebas, en JavaScript.
     fn render_scripts(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let seg = seg_control(
+            "script-tabs",
+            &[(Lucide::Zap, "Antes de enviar"), (Lucide::FlaskConical, "Pruebas")],
+            self.script_section,
+            |this, ix, cx| this.set_script_section(ix, cx),
+            cx,
+        );
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let (coll, rid) = (self.tab().coll, self.tab().req.id);
@@ -1072,13 +1129,7 @@ impl Estafeta {
                     .gap_3()
                     .items_center()
                     .child(
-                        TabBar::new("script-tabs")
-                            .segmented()
-                            .xsmall()
-                            .selected_index(section)
-                            .on_click(cx.listener(|this, ix: &usize, _, cx| this.set_script_section(*ix, cx)))
-                            .child(Tab::new().label("Antes de enviar"))
-                            .child(Tab::new().label("Pruebas")),
+                        div().w(px(250.)).child(seg),
                     )
                     .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(hint))
                     .child(
@@ -1343,7 +1394,7 @@ impl Estafeta {
             ))
             .child(div().flex_1())
             .child(Button::new("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.copy_response(w, cx))))
-            .child(Button::new("save-resp").label("Guardar…").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.save_response_file(w, cx))));
+            .child(Button::new("save-resp").icon(Lucide::Download).label("Guardar…").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.save_response_file(w, cx))));
 
         let content: AnyElement = match self.resp_section {
             0 if binary => v_flex()
@@ -1413,11 +1464,11 @@ impl Estafeta {
                         this.resp_section = *ix;
                         cx.notify();
                     }))
-                    .child(Tab::new().label(if is_json { "Cuerpo · JSON" } else { "Cuerpo" }))
-                    .child(Tab::new().label(if has_tests { format!("Pruebas ({t_pass}/{})", t_pass + t_fail) } else { "Pruebas".into() }))
-                    .child(Tab::new().label(format!("Encabezados ({n_headers})")))
-                    .child(Tab::new().label(format!("Cookies ({n_cookies})")))
-                    .child(Tab::new().label("Petición enviada")),
+                    .child(itab(Lucide::Braces, if is_json { "Cuerpo · JSON" } else { "Cuerpo" }))
+                    .child(itab(Lucide::FlaskConical, if has_tests { format!("Pruebas ({t_pass}/{})", t_pass + t_fail) } else { "Pruebas".into() }))
+                    .child(itab(Lucide::List, format!("Encabezados ({n_headers})")))
+                    .child(itab(Lucide::Cookie, format!("Cookies ({n_cookies})")))
+                    .child(itab(Lucide::FileOutput, "Petición enviada")),
             )
             .child(div().id("resp-content").flex_1().min_h_0().pb_2().overflow_y_scrollbar().child(content))
     }
@@ -1618,6 +1669,7 @@ impl Estafeta {
                         .child(Textarea::new(&text).h(px(280.)))
                         .child(
                             Button::new("imp-file")
+                                .icon(Lucide::FileUp)
                                 .label("Elegir archivo…")
                                 .small()
                                 .on_click(act(&view, |this, w, cx| this.pick_import_file(w, cx))),
@@ -1699,6 +1751,7 @@ impl Estafeta {
             }
             list = list.child(
                 Button::new("save-c-new")
+                    .icon(Lucide::FolderPlus)
                     .label("Nueva colección")
                     .icon(IconName::Plus)
                     .small()

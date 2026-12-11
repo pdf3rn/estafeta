@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Estafeta
+GenericName=Cliente de APIs
+Comment=Probar APIs HTTP, WebSocket y gRPC
+Exec=estafeta
+Icon=dev.estafeta.Estafeta
+Terminal=false
+Categories=Development;Network;
+Keywords=api;http;rest;postman;grpc;websocket;
+StartupWMClass=dev.estafeta.Estafeta

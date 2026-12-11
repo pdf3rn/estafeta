@@ -11,7 +11,12 @@ use app::{CloseTab, Estafeta, NewTab, SaveRequest, SendRequest};
 use gpui_kit::*;
 
 // Íconos de Lucide que no vienen en el juego básico de gpui-kit.
-gpui_kit::assets::icon_assets!(ExtraIcons, [SendHorizontal, Import, FolderPlus, Earth, FlaskConical, Variable, CodeXml]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [
+    SendHorizontal, Import, FolderPlus, Earth, FlaskConical, Variable, CodeXml,
+    Library, Clock, SlidersHorizontal, KeyRound, List, ListEnd, Braces, Cookie, FileOutput, FileCode, FileUp,
+    Zap, Save, Trash, Pencil, CopyPlus, Download, Plug, Unplug, MessageSquare, MessagesSquare,
+    BookmarkPlus, WandSparkles, Eraser
+]);
 
 /// Íconos básicos más los que agrega Estafeta.
 struct AppAssets;
@@ -31,6 +36,15 @@ impl AssetSource for AppAssets {
         paths.dedup();
         Ok(paths)
     }
+}
+
+/// Ícono de la ventana (lo usan X11 y la barra de tareas; en Wayland el
+/// escritorio lo toma del archivo .desktop).
+fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
+    let png = include_bytes!("../assets/icon/estafeta-256.png");
+    image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()
+        .map(|i| std::sync::Arc::new(i.to_rgba8()))
 }
 
 fn main() {
@@ -59,6 +73,7 @@ fn main() {
                         ..Default::default()
                     }),
                     app_id: Some("dev.estafeta.Estafeta".into()),
+                    icon: window_icon(),
                     ..Default::default()
                 },
                 cx,

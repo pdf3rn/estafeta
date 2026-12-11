@@ -2040,6 +2040,7 @@ dependencies = [
  "chrono",
  "estafeta-core",
  "gpui-kit",
+ "image",
  "rfd",
  "serde_json",
  "tokio",
