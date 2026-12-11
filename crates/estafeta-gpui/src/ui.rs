@@ -1,0 +1,1666 @@
+//! Dibujo de la interfaz con GPUI + gpui-component.
+
+use estafeta_core::{ApiKeyLocation, Auth, BodyMode, Item, Method, RawLang, Request, RequestKind};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
+    kbd::Kbd,
+    spinner::Spinner,
+    button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
+    h_flex,
+    input::{Editor, Input, Textarea},
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    resizable_panel,
+    scroll::ScrollableElement as _,
+    tab::{Tab, TabBar},
+    h_resizable, v_flex, v_resizable,
+};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use uuid::Uuid;
+
+use crate::app::*;
+use crate::palette;
+use gpui_kit::assets::IconName as Lucide;
+
+type Cx<'a> = Context<'a, Estafeta>;
+
+/// Convierte una acción sobre la vista en un manejador de clic que sirve en
+/// menús y diálogos (donde no hay `cx.listener`).
+pub(crate) fn act(
+    view: &WeakEntity<Estafeta>,
+    f: impl Fn(&mut Estafeta, &mut Window, &mut Context<Estafeta>) + 'static,
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    let view = view.clone();
+    move |_, window, cx| {
+        let _ = view.update(cx, |this, cx| f(this, window, cx));
+    }
+}
+
+pub fn method_color(m: Method) -> Hsla {
+    match m {
+        Method::Get => palette::green(),
+        Method::Post => palette::amber(),
+        Method::Put => palette::blue(),
+        Method::Patch => palette::purple(),
+        Method::Delete => palette::red(),
+        Method::Head => palette::teal(),
+        Method::Options => palette::pink(),
+    }
+}
+
+fn method_short(m: Method) -> &'static str {
+    match m {
+        Method::Delete => "DEL",
+        Method::Options => "OPT",
+        Method::Patch => "PATCH",
+        other => other.as_str(),
+    }
+}
+
+/// Etiqueta corta y color para una petición (método HTTP, WS o gRPC).
+pub fn req_badge(r: &Request) -> (&'static str, Hsla) {
+    match r.kind {
+        RequestKind::WebSocket => ("WS", palette::cyan()),
+        RequestKind::Grpc => ("gRPC", palette::violet()),
+        RequestKind::Http => (method_short(r.method), method_color(r.method)),
+    }
+}
+
+pub(crate) fn grpc_code_color(code: i32) -> Hsla {
+    if code == 0 { palette::green() } else { palette::red() }
+}
+
+fn status_color(s: u16) -> Hsla {
+    match s {
+        200..=299 => palette::green(),
+        300..=399 => palette::blue(),
+        400..=499 => palette::amber(),
+        _ => palette::red(),
+    }
+}
+
+pub(crate) fn human_size(n: usize) -> String {
+    if n < 1024 {
+        format!("{n} B")
+    } else if n < 1024 * 1024 {
+        format!("{:.1} KB", n as f64 / 1024.0)
+    } else {
+        format!("{:.2} MB", n as f64 / 1024.0 / 1024.0)
+    }
+}
+
+fn auth_index(a: &Auth) -> usize {
+    match a {
+        Auth::Inherit => 0,
+        Auth::None => 1,
+        Auth::Bearer { .. } => 2,
+        Auth::Basic { .. } => 3,
+        Auth::ApiKey { .. } => 4,
+    }
+}
+
+const AUTH_LABELS: [&str; 5] = ["Heredar del padre", "Sin autenticación", "Bearer Token", "Basic Auth", "API Key"];
+
+pub(crate) fn field_label(text: &'static str, cx: &App) -> Div {
+    div().text_xs().text_color(cx.theme().muted_foreground).child(text)
+}
+
+/// Panel vacío: ícono, título, una pista y, si corresponde, el atajo.
+pub(crate) fn empty_state(
+    icon: IconName,
+    title: &'static str,
+    hint: impl Into<SharedString>,
+    shortcut: Option<&'static str>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .flex_1()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .px_6()
+        .child(
+            div()
+                .size(px(40.))
+                .rounded_full()
+                .bg(theme.muted)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(icon).size_5().text_color(theme.muted_foreground)),
+        )
+        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+        .child(
+            div()
+                .max_w(px(380.))
+                .text_center()
+                .text_xs()
+                .text_color(theme.muted_foreground)
+                .child(hint.into()),
+        )
+        .when_some(shortcut, |d, k| {
+            d.child(
+                h_flex()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child("Atajo")
+                    .child(Kbd::label(k)),
+            )
+        })
+}
+
+/// Panel de espera: indicador girando y qué se está esperando.
+pub(crate) fn loading_state(text: &'static str, cx: &App) -> Div {
+    let muted = cx.theme().muted_foreground;
+    v_flex()
+        .flex_1()
+        .size_full()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(Spinner::new().color(muted))
+        .child(div().text_xs().text_color(muted).child(text))
+}
+
+/// Panel de error: título en rojo con su ícono y el detalle debajo.
+pub(crate) fn error_state(title: &'static str, detail: String, cx: &App) -> Div {
+    let theme = cx.theme();
+    v_flex()
+        .p_4()
+        .gap_1p5()
+        .child(
+            h_flex()
+                .gap_2()
+                .text_color(theme.danger)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(Icon::new(IconName::CircleX).small())
+                .child(title),
+        )
+        .child(div().pl_6().text_color(theme.foreground).child(detail))
+}
+
+/// Estado corto (200 OK, Conectado, 0 OK) en una pastilla de su color.
+pub(crate) fn status_pill(text: impl Into<SharedString>, color: Hsla) -> Div {
+    div()
+        .flex_shrink_0()
+        .px_2()
+        .py(px(2.))
+        .rounded_md()
+        .bg(color.opacity(0.14))
+        .text_color(color)
+        .text_xs()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(text.into())
+}
+
+/// Datos de la respuesta en una sola línea, separados por puntos.
+pub(crate) fn meta_line(items: Vec<String>, cx: &App) -> Div {
+    let theme = cx.theme();
+    let mut row = h_flex().gap_2().text_xs().text_color(theme.muted_foreground);
+    for (ix, item) in items.into_iter().enumerate() {
+        if ix > 0 {
+            row = row.child(div().size(px(3.)).rounded_full().bg(theme.muted_foreground.opacity(0.6)));
+        }
+        row = row.child(item);
+    }
+    row
+}
+
+/// Fila de datos arriba de cada respuesta: misma altura y alineación en
+/// HTTP, WebSocket y gRPC.
+pub(crate) fn stats_row() -> Div {
+    h_flex().min_h(px(28.)).gap_3().items_center()
+}
+
+impl Render for Estafeta {
+    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let theme = cx.theme();
+        let canvas = theme.sidebar;
+        let fg = theme.foreground;
+        v_flex()
+            .id("estafeta")
+            .key_context("Estafeta")
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(canvas)
+            .text_color(fg)
+            .text_sm()
+            .on_action(cx.listener(|this, _: &SendRequest, w, cx| this.send(w, cx)))
+            .on_action(cx.listener(|this, _: &SaveRequest, w, cx| {
+                if !this.save_in_place(w, cx) {
+                    this.open_save_dialog(w, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NewTab, w, cx| this.new_tab(w, cx)))
+            .on_action(cx.listener(|this, _: &CloseTab, w, cx| {
+                let ix = this.active;
+                this.close_tab(ix, w, cx)
+            }))
+            .child(self.render_topbar(window, cx))
+            .child(
+                div().flex_1().min_h_0().child(
+                    h_resizable("main-split")
+                        .child(
+                            resizable_panel()
+                                .size(px(296.))
+                                .size_range(px(200.)..px(520.))
+                                .child(self.render_sidebar(window, cx)),
+                        )
+                        .child(resizable_panel().child(self.render_workspace(window, cx))),
+                ),
+            )
+    }
+}
+
+impl Estafeta {
+    // ================= barra superior =================
+
+    fn render_topbar(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let theme = cx.theme();
+        let env_label = self
+            .ws
+            .active_env()
+            .map(|e| e.name.clone())
+            .unwrap_or_else(|| "Sin entorno".into());
+        let envs: Vec<(Uuid, String)> = self.ws.environments.iter().map(|e| (e.id, e.name.clone())).collect();
+        let active_env = self.ws.active_environment;
+        h_flex()
+            .h(px(52.))
+            .pl_4()
+            .pr_3()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_2p5()
+                    .child(
+                        div()
+                            .size(px(26.))
+                            .rounded(px(7.))
+                            .bg(theme.primary)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(theme.primary_foreground)
+                            .child(Icon::new(Lucide::SendHorizontal).small()),
+                    )
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child("Estafeta")),
+            )
+            .child(div().w(px(20.)))
+            .child(
+                Button::new("top-import")
+                    .icon(Lucide::Import)
+                    .label("Importar")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, w, cx| this.open_import_dialog(w, cx))),
+            )
+            .child(
+                Button::new("top-newcoll")
+                    .icon(Lucide::FolderPlus)
+                    .label("Nueva colección")
+                    .small()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, w, cx| this.open_name_dialog(NameDialog::NewCollection, w, cx))),
+            )
+            .child(div().flex_1())
+            .child(
+                Button::new("top-env")
+                    .icon(Lucide::Earth)
+                    .label(env_label)
+                    .small()
+                    .outline()
+                    .dropdown_caret(true)
+                    .tooltip("Entorno activo")
+                    .dropdown_menu(move |menu, _, _| {
+                        let mut menu = menu.item(
+                            PopupMenuItem::new("Sin entorno")
+                                .checked(active_env.is_none())
+                                .on_click(act(&view, |this, _, cx| this.set_active_env(None, cx))),
+                        );
+                        for (id, name) in &envs {
+                            let id = *id;
+                            menu = menu.item(
+                                PopupMenuItem::new(name.clone())
+                                    .checked(active_env == Some(id))
+                                    .on_click(act(&view, move |this, _, cx| this.set_active_env(Some(id), cx))),
+                            );
+                        }
+                        menu.separator().item(
+                            PopupMenuItem::new("Nuevo entorno…")
+                                .on_click(act(&view, |this, w, cx| this.open_env_dialog(EnvTarget::New, w, cx))),
+                        )
+                    }),
+            )
+            .child(div().w(px(6.)))
+            .child(
+                Button::new("top-settings")
+                    .icon(IconName::Settings)
+                    .small()
+                    .ghost()
+                    .tooltip("Ajustes")
+                    .on_click(cx.listener(|this, _, w, cx| this.open_settings_dialog(w, cx))),
+            )
+            .child(
+                Button::new("top-theme")
+                    .icon(if self.dark { IconName::Sun } else { IconName::Moon })
+                    .small()
+                    .ghost()
+                    .tooltip("Cambiar tema")
+                    .on_click(cx.listener(|this, _, w, cx| this.toggle_theme(w, cx))),
+            )
+    }
+
+    // ================= barra lateral =================
+
+    fn render_sidebar(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let content: AnyElement = match self.side_section {
+            0 => self.render_collections(cx).into_any_element(),
+            1 => self.render_envs(cx).into_any_element(),
+            _ => self.render_history(cx).into_any_element(),
+        };
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .bg(theme.sidebar)
+            .child(
+                div().px_3().pt_1().pb_2().child(
+                    TabBar::new("side-tabs")
+                        .segmented()
+                        .xsmall()
+                        .w_full()
+                        .selected_index(self.side_section)
+                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                            this.side_section = *ix;
+                            cx.notify();
+                        }))
+                        .child(Tab::new().label("Colecciones").flex_1())
+                        .child(Tab::new().label("Entornos").flex_1())
+                        .child(Tab::new().label("Historial").flex_1()),
+                ),
+            )
+            .child(
+                div()
+                    .id("side-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scrollbar()
+                    .child(content),
+            )
+    }
+
+    fn render_collections(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let muted = cx.theme().muted_foreground;
+        let mut list = v_flex().px_1().pb_2();
+        if self.ws.collections.is_empty() {
+            list = list.child(
+                v_flex()
+                    .p_3()
+                    .gap_2()
+                    .text_color(muted)
+                    .child("Todavía no hay colecciones.")
+                    .child("Creá una o importá un archivo de Postman.")
+                    .child(
+                        Button::new("empty-import")
+                            .label("Importar")
+                            .small()
+                            .on_click(cx.listener(|this, _, w, cx| this.open_import_dialog(w, cx))),
+                    ),
+            );
+        }
+        let colls: Vec<(Uuid, String, Vec<Item>)> = self
+            .ws
+            .collections
+            .iter()
+            .map(|c| (c.id, c.name.clone(), c.items.clone()))
+            .collect();
+        for (cid, name, items) in colls {
+            let open = !self.collapsed.contains(&cid);
+            let v = view.clone();
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("coll-{cid}")))
+                    .gap_1()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(cx.theme().list_hover))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.collapsed.remove(&cid) {
+                            this.collapsed.insert(cid);
+                        }
+                        cx.notify();
+                    }))
+                    .child(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                    .child(IconName::Folder)
+                    .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+                    .child(
+                        Button::new(SharedString::from(format!("coll-menu-{cid}")))
+                            .icon(IconName::Ellipsis)
+                            .ghost()
+                            .xsmall()
+                            .dropdown_menu(move |menu, _, _| {
+                                menu.item(PopupMenuItem::new("Nueva petición").on_click(act(&v, move |this, w, cx| this.add_request_to(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Ejecutar colección").on_click(act(&v, move |this, w, cx| {
+                                        this.run_collection(cid, w, cx);
+                                        this.open_runner_dialog(w, cx);
+                                    })))
+                                    .item(PopupMenuItem::new("Variables de la colección…").on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx))))
+                                    .item(PopupMenuItem::new("Renombrar…").on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::Rename(cid), w, cx))))
+                                    .item(PopupMenuItem::new("Exportar a Postman…").on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
+                                    .separator()
+                                    .item(PopupMenuItem::new("Eliminar").danger().on_click(act(&v, move |this, w, cx| this.delete_collection(cid, w, cx))))
+                            }),
+                    ),
+            );
+            if open {
+                let mut rows = Vec::new();
+                self.render_items(cid, &items, 1, &mut rows, cx);
+                if items.is_empty() {
+                    rows.push(div().pl(px(34.)).py_1().text_xs().text_color(muted).child("Vacía").into_any_element());
+                }
+                list = list.children(rows);
+            }
+        }
+        list
+    }
+
+    fn render_items(&self, cid: Uuid, items: &[Item], depth: usize, out: &mut Vec<AnyElement>, cx: &mut Cx) {
+        let view = cx.entity().downgrade();
+        let active_req = {
+            let t = self.tab();
+            (t.coll, t.req.id)
+        };
+        for it in items {
+            let pad = px(10. + depth as f32 * 14.);
+            match it {
+                Item::Folder(f) => {
+                    let fid = f.id;
+                    let open = !self.collapsed.contains(&fid);
+                    out.push(
+                        h_flex()
+                            .id(SharedString::from(format!("fold-{fid}")))
+                            .gap_1()
+                            .pl(pad)
+                            .pr_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.collapsed.remove(&fid) {
+                                    this.collapsed.insert(fid);
+                                }
+                                cx.notify();
+                            }))
+                            .child(if open { IconName::ChevronDown } else { IconName::ChevronRight })
+                            .child(IconName::FolderOpen)
+                            .child(div().truncate().child(f.name.clone()))
+                            .into_any_element(),
+                    );
+                    if open {
+                        self.render_items(cid, &f.items, depth + 1, out, cx);
+                    }
+                }
+                Item::Request(r) => {
+                    let rid = r.id;
+                    let is_active = active_req == (Some(cid), rid);
+                    let req = r.clone();
+                    let v = view.clone();
+                    out.push(
+                        h_flex()
+                            .id(SharedString::from(format!("req-{rid}")))
+                            .gap_2()
+                            .pl(pad + px(16.))
+                            .pr_2()
+                            .py_1()
+                            .rounded_md()
+                            .cursor_pointer()
+                            .when(is_active, |d| d.bg(cx.theme().list_active))
+                            .hover(|s| s.bg(cx.theme().list_hover))
+                            .on_click(cx.listener(move |this, _, w, cx| this.open_request(req.clone(), Some(cid), w, cx)))
+                            .child(
+                                div()
+                                    .w(px(42.))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(req_badge(r).1)
+                                    .child(req_badge(r).0),
+                            )
+                            .child(div().flex_1().truncate().child(r.name.clone()))
+                            .context_menu(move |menu, _, _| {
+                                menu.item(PopupMenuItem::new("Duplicar").on_click(act(&v, move |this, _, cx| this.duplicate_item(cid, rid, cx))))
+                                    .item(PopupMenuItem::new("Eliminar").danger().on_click(act(&v, move |this, _, cx| this.delete_item(cid, rid, cx))))
+                            })
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn render_envs(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let active = self.ws.active_environment;
+        let mut list = v_flex().px_2().gap_1().pb_2();
+        list = list.child(
+            h_flex()
+                .gap_2()
+                .child(
+                    Button::new("env-new")
+                        .label("Nuevo entorno")
+                        .icon(IconName::Plus)
+                        .small()
+                        .on_click(cx.listener(|this, _, w, cx| this.open_env_dialog(EnvTarget::New, w, cx))),
+                )
+                .child(
+                    Button::new("env-globals")
+                        .label("Globales")
+                        .small()
+                        .ghost()
+                        .on_click(cx.listener(|this, _, w, cx| this.open_env_dialog(EnvTarget::Globals, w, cx))),
+                ),
+        );
+        if self.ws.environments.is_empty() {
+            list = list.child(
+                div()
+                    .p_2()
+                    .text_color(muted)
+                    .child("Los entornos guardan variables como {{base_url}} o {{token}} para usar en las peticiones."),
+            );
+        }
+        for e in &self.ws.environments {
+            let id = e.id;
+            let is_active = active == Some(id);
+            let v = view.clone();
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("env-{id}")))
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(is_active, |d| d.bg(theme.list_active))
+                    .hover(|s| s.bg(theme.list_hover))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx)))
+                    .child(
+                        Checkbox::new(SharedString::from(format!("env-on-{id}")))
+                            .checked(is_active)
+                            .on_click(cx.listener(move |this, on: &bool, _, cx| {
+                                this.set_active_env(if *on { Some(id) } else { None }, cx)
+                            })),
+                    )
+                    .child(div().flex_1().truncate().child(e.name.clone()))
+                    .child(div().text_xs().text_color(muted).child(format!("{} var.", e.variables.len())))
+                    .context_menu(move |menu, _, _| {
+                        menu.item(PopupMenuItem::new("Editar…").on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx))))
+                            .item(PopupMenuItem::new("Eliminar").danger().on_click(act(&v, move |this, _, cx| this.delete_env(id, cx))))
+                    }),
+            );
+        }
+        list
+    }
+
+    fn render_history(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let mut list = v_flex().px_1().pb_2();
+        if self.ws.history.is_empty() {
+            return list.child(div().p_3().text_color(muted).child("Las peticiones que envíes aparecen acá."));
+        }
+        list = list.child(
+            h_flex().px_2().pb_1().child(div().flex_1()).child(
+                Button::new("hist-clear")
+                    .label("Borrar historial")
+                    .xsmall()
+                    .ghost()
+                    .on_click(cx.listener(|this, _, _, cx| this.clear_history(cx))),
+            ),
+        );
+        let now = chrono::Utc::now();
+        for h in self.ws.history.iter().take(300) {
+            let id = h.id;
+            let ago = now.signed_duration_since(h.at);
+            let when = if ago.num_minutes() < 1 {
+                "recién".to_string()
+            } else if ago.num_hours() < 1 {
+                format!("hace {} min", ago.num_minutes())
+            } else if ago.num_days() < 1 {
+                format!("hace {} h", ago.num_hours())
+            } else {
+                h.at.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string()
+            };
+            list = list.child(
+                v_flex()
+                    .id(SharedString::from(format!("hist-{id}")))
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.list_hover))
+                    .on_click(cx.listener(move |this, _, w, cx| this.open_history(id, w, cx)))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .w(px(42.))
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(req_badge(&h.request).1)
+                                    .child(req_badge(&h.request).0),
+                            )
+                            .child(div().flex_1().truncate().child(h.request.url.clone())),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .pl(px(50.))
+                            .text_xs()
+                            .text_color(muted)
+                            .child(match h.status {
+                                Some(s) => div().text_color(status_color(s)).child(s.to_string()),
+                                None => div().child("error"),
+                            })
+                            .child(format!("{} ms", h.duration_ms))
+                            .child(when),
+                    ),
+            );
+        }
+        list
+    }
+
+    // ================= área de trabajo =================
+
+    fn render_workspace(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let theme = cx.theme();
+        let (card_bg, border) = (theme.background, theme.border);
+        div().size_full().pr_2().pb_2().child(
+        v_flex()
+            .size_full()
+            .rounded(px(12.))
+            .border_1()
+            .border_color(border)
+            .bg(card_bg)
+            .shadow_sm()
+            .overflow_hidden()
+            .child(self.render_tabstrip(cx))
+            .child(self.render_request_line(cx))
+            .child(
+                div().flex_1().min_h_0().child(
+                    v_resizable("req-resp")
+                        .child(
+                            resizable_panel()
+                                .size(px(300.))
+                                .size_range(px(120.)..px(900.))
+                                .child(self.render_request_editor(window, cx)),
+                        )
+                        .child(resizable_panel().child(self.render_response(window, cx))),
+                ),
+            ),
+        )
+    }
+
+    fn render_tabstrip(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let theme = cx.theme();
+        let mut strip = h_flex()
+            .id("tabstrip")
+            .h(px(44.))
+            .px_2()
+            .gap_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .overflow_x_scroll();
+        for (ix, t) in self.tabs.iter().enumerate() {
+            let selected = ix == self.active;
+            strip = strip.child(
+                h_flex()
+                    .id(SharedString::from(format!("tab-{}", t.uid)))
+                    .h(px(30.))
+                    .pl_2p5()
+                    .pr_1()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .max_w(px(240.))
+                    .rounded(px(7.))
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(theme.secondary).font_weight(FontWeight::MEDIUM))
+                    .when(!selected, |d| d.text_color(theme.muted_foreground).hover(|s| s.bg(theme.list_hover)))
+                    .on_click(cx.listener(move |this, _, w, cx| this.select_tab(ix, w, cx)))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(req_badge(&t.req).1)
+                            .child(req_badge(&t.req).0),
+                    )
+                    .child(div().truncate().child(t.title()))
+                    .when(t.dirty, |d| d.child(div().size(px(6.)).rounded_full().bg(theme.warning)))
+                    .when(t.sending, |d| d.child(Spinner::new().xsmall().color(theme.muted_foreground)))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("tab-close-{}", t.uid)))
+                            .size(px(18.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_sm()
+                            .text_color(theme.muted_foreground)
+                            .hover(|s| s.bg(theme.secondary).text_color(theme.foreground))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(ix, w, cx);
+                            }))
+                            .child(Icon::new(IconName::Close).xsmall()),
+                    ),
+            );
+        }
+        strip.child(
+            div().px_1().child(
+                Button::new("tab-new")
+                    .icon(IconName::Plus)
+                    .ghost()
+                    .small()
+                    .tooltip("Nueva pestaña (Ctrl+T)")
+                    .on_click(cx.listener(|this, _, w, cx| this.new_tab(w, cx))),
+            ),
+        )
+    }
+
+    fn render_request_line(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let t = self.tab();
+        let method = t.req.method;
+        let kind = t.req.kind;
+        let sending = t.sending;
+        let in_coll = t.coll.is_some();
+        let ws_open = t.ws_open();
+        let ws_connecting = matches!(t.ws_info, WsInfo::Connecting);
+        let unresolved = self.scope(t.coll).unresolved(&t.req.url);
+        let (badge, badge_color) = req_badge(&t.req);
+        let grpc_method = t.req.grpc.method.clone();
+        let methods: Vec<estafeta_core::grpc::MethodInfo> = match &t.schema {
+            SchemaState::Ready(s) => s.methods(),
+            _ => Vec::new(),
+        };
+        let schema_loading = matches!(t.schema, SchemaState::Loading);
+        let theme = cx.theme();
+
+        let kind_button = {
+            let v = view.clone();
+            Button::new("method")
+                .label(if kind == RequestKind::Http { method.as_str() } else { badge })
+                .ghost()
+                .text_color(badge_color)
+                .font_weight(FontWeight::BOLD)
+                .dropdown_caret(true)
+                .w(px(108.))
+                .dropdown_menu(move |mut menu, _, _| {
+                    for m in Method::ALL {
+                        menu = menu.item(
+                            PopupMenuItem::new(m.as_str())
+                                .checked(kind == RequestKind::Http && m == method)
+                                .on_click(act(&v, move |this, w, cx| this.set_method(m, w, cx))),
+                        );
+                    }
+                    menu.separator()
+                        .item(
+                            PopupMenuItem::new("WebSocket")
+                                .checked(kind == RequestKind::WebSocket)
+                                .on_click(act(&v, |this, w, cx| this.set_kind(RequestKind::WebSocket, w, cx))),
+                        )
+                        .item(
+                            PopupMenuItem::new("gRPC")
+                                .checked(kind == RequestKind::Grpc)
+                                .on_click(act(&v, |this, w, cx| this.set_kind(RequestKind::Grpc, w, cx))),
+                        )
+                })
+        };
+
+        let action: AnyElement = match kind {
+            RequestKind::Http => if sending {
+                Button::new("cancel")
+                    .label("Cancelar")
+                    .danger()
+                    .w(px(112.)).h(px(38.))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            } else {
+                Button::new("send")
+                    .label("Enviar")
+                    .primary()
+                    .w(px(112.)).h(px(38.))
+                    .tooltip("Enviar (Ctrl+Enter)")
+                    .on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
+            }
+            .into_any_element(),
+            RequestKind::WebSocket => if ws_open {
+                Button::new("ws-close")
+                    .label(if ws_connecting { "Cancelar" } else { "Desconectar" })
+                    .danger()
+                    .w(px(112.)).h(px(38.))
+                    .on_click(cx.listener(|this, _, _, cx| this.ws_disconnect(cx)))
+            } else {
+                Button::new("ws-open")
+                    .label("Conectar")
+                    .primary()
+                    .w(px(112.)).h(px(38.))
+                    .tooltip("Conectar (Ctrl+Enter)")
+                    .on_click(cx.listener(|this, _, w, cx| this.ws_connect(w, cx)))
+            }
+            .into_any_element(),
+            RequestKind::Grpc => if sending {
+                Button::new("cancel")
+                    .label("Cancelar")
+                    .danger()
+                    .w(px(112.)).h(px(38.))
+                    .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
+            } else {
+                Button::new("invoke")
+                    .label("Invocar")
+                    .primary()
+                    .w(px(112.)).h(px(38.))
+                    .tooltip("Invocar (Ctrl+Enter)")
+                    .on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
+            }
+            .into_any_element(),
+        };
+
+        let method_picker = (kind == RequestKind::Grpc).then(|| {
+            let v = view.clone();
+            let label = if schema_loading {
+                "Cargando métodos…".to_string()
+            } else if grpc_method.is_empty() {
+                "Elegí un método".to_string()
+            } else {
+                grpc_method.rsplit_once('/').map(|(svc, m)| {
+                    let short = svc.rsplit('.').next().unwrap_or(svc);
+                    format!("{short}/{m}")
+                }).unwrap_or(grpc_method.clone())
+            };
+            if methods.is_empty() {
+                // Sin métodos cargados: el primer toque los pide al servidor
+                // (o los lee de los .proto) y el siguiente abre la lista.
+                return Button::new("grpc-method")
+                    .label(label)
+                    .ghost()
+                    .w(px(240.))
+                    .disabled(schema_loading)
+                    .tooltip("Tocá para cargar los métodos")
+                    .on_click(cx.listener(|this, _, w, cx| this.grpc_load_schema(w, cx)))
+                    .into_any_element();
+            }
+            Button::new("grpc-method")
+                .label(label)
+                .ghost()
+                .dropdown_caret(true)
+                .w(px(240.))
+                .dropdown_menu(move |mut menu, _, _| {
+                    menu = menu.scrollable(true).max_h(px(420.));
+                    if methods.is_empty() {
+                        menu = menu.label("Todavía no hay métodos cargados");
+                    }
+                    for m in &methods {
+                        let full = m.full.clone();
+                        menu = menu.item(
+                            PopupMenuItem::new(format!("{}  · {}", m.full, m.kind_label()))
+                                .checked(m.full == grpc_method)
+                                .on_click(act(&v, move |this, w, cx| this.grpc_pick_method(full.clone(), w, cx))),
+                        );
+                    }
+                    menu.separator().item(
+                        PopupMenuItem::new(if methods.is_empty() { "Cargar métodos" } else { "Volver a cargar métodos" })
+                            .on_click(act(&v, |this, w, cx| this.grpc_load_schema(w, cx))),
+                    )
+                })
+                .into_any_element()
+        });
+
+        let divider = || div().flex_shrink_0().w(px(1.)).h(px(20.)).bg(theme.border);
+        v_flex()
+            .px_4()
+            .pt_4()
+            .pb_1()
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .h(px(38.))
+                            .px_1()
+                            .gap_1()
+                            .rounded(px(9.))
+                            .border_1()
+                            .border_color(theme.input)
+                            .bg(theme.muted.opacity(0.5))
+                            .child(kind_button)
+                            .child(divider())
+                            .child(div().flex_1().child(Input::new(&self.url).appearance(false)))
+                            .when_some(method_picker, |d, p| d.child(divider()).child(p)),
+                    )
+                    .child(action)
+                    .child(
+                        Button::new("save")
+                            .label("Guardar")
+                            .outline()
+                            .h(px(38.))
+                            .tooltip(if in_coll { "Guardar (Ctrl+S)" } else { "Guardar en una colección" })
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                if !this.save_in_place(w, cx) {
+                                    this.open_save_dialog(w, cx);
+                                }
+                            })),
+                    )
+                    .child({
+                        let v = view.clone();
+                        Button::new("more")
+                            .icon(IconName::Ellipsis)
+                            .ghost()
+                            .dropdown_menu(move |menu, _, _| {
+                                let menu = if kind == RequestKind::Http {
+                                    menu.item(PopupMenuItem::new("Copiar como cURL").on_click(act(&v, |this, w, cx| this.copy_curl(w, cx))))
+                                } else {
+                                    menu
+                                };
+                                menu.item(PopupMenuItem::new("Guardar como…").on_click(act(&v, |this, w, cx| this.open_save_dialog(w, cx))))
+                                    .item(PopupMenuItem::new("Renombrar…").on_click(act(&v, |this, w, cx| this.open_name_dialog(NameDialog::RenameRequest, w, cx))))
+                            })
+                    }),
+            )
+            .when(kind != RequestKind::Http && self.tab().req.url.trim().is_empty(), |d| {
+                d.child(div().text_xs().text_color(theme.muted_foreground).child(match kind {
+                    RequestKind::WebSocket => "Ejemplo: ws://localhost:8080/chat o wss://servidor/ruta",
+                    _ => "Ejemplo: localhost:50051 (sin cifrar) o grpcs://servidor:443 (con TLS)",
+                }))
+            })
+            .when(!unresolved.is_empty(), |d| {
+                d.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.warning)
+                        .child(format!("Variables sin valor: {}", unresolved.join(", "))),
+                )
+            })
+    }
+
+    fn render_request_editor(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        match self.tab().req.kind {
+            RequestKind::WebSocket => self.render_ws_editor(window, cx).into_any_element(),
+            RequestKind::Grpc => self.render_grpc_editor(window, cx).into_any_element(),
+            RequestKind::Http => self.render_http_editor(window, cx).into_any_element(),
+        }
+    }
+
+    fn render_http_editor(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let req = &self.tab().req;
+        let n_params = req.params.len();
+        let n_headers = req.headers.len();
+        let count = |label: &str, n: usize| if n > 0 { format!("{label} ({n})") } else { label.to_string() };
+        let body_label = if req.body.mode == BodyMode::None { "Cuerpo".to_string() } else { format!("Cuerpo · {}", req.body.mode.label()) };
+        let content: AnyElement = match self.req_section {
+            0 => self.params.clone().into_any_element(),
+            1 => self.render_auth(cx).into_any_element(),
+            2 => self.headers.clone().into_any_element(),
+            _ => self.render_body(cx).into_any_element(),
+        };
+        v_flex()
+            .size_full()
+            .px_4()
+            .child(
+                TabBar::new("req-tabs")
+                    .underline()
+                    .small()
+                    .selected_index(self.req_section)
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.req_section = *ix;
+                        cx.notify();
+                    }))
+                    .child(Tab::new().label(count("Params", n_params)))
+                    .child(Tab::new().label("Autorización"))
+                    .child(Tab::new().label(count("Encabezados", n_headers)))
+                    .child(Tab::new().label(body_label)),
+            )
+            .child(
+                div()
+                    .id("req-content")
+                    .flex_1()
+                    .min_h_0()
+                    .py_2()
+                    .overflow_y_scrollbar()
+                    .child(content),
+            )
+    }
+
+    pub(crate) fn render_auth_panel(&mut self, cx: &mut Cx) -> impl IntoElement {
+        self.render_auth(cx)
+    }
+
+    fn render_auth(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let (auth, coll, rid) = {
+            let t = self.tab();
+            (t.req.auth.clone(), t.coll, t.req.id)
+        };
+        let current = auth_index(&auth);
+        let muted = cx.theme().muted_foreground;
+        let inherited = coll
+            .and_then(|c| self.ws.collection(c))
+            .map(|c| c.parent_auth(rid).label())
+            .unwrap_or("Sin autenticación");
+        let picker = Button::new("auth-kind")
+            .label(AUTH_LABELS[current])
+            .outline()
+            .small()
+            .dropdown_menu(move |mut menu, _, _| {
+                for (i, l) in AUTH_LABELS.iter().enumerate() {
+                    menu = menu.item(
+                        PopupMenuItem::new(*l)
+                            .checked(i == current)
+                            .on_click(act(&view, move |this, w, cx| this.set_auth_kind(i, w, cx))),
+                    );
+                }
+                menu
+            });
+        let body = match auth {
+            Auth::Inherit => div().text_color(muted).child(format!("Se usa la del padre: {inherited}.")).into_any_element(),
+            Auth::None => div().text_color(muted).child("Esta petición no envía autenticación.").into_any_element(),
+            Auth::Bearer { .. } => v_flex()
+                .gap_1()
+                .child(field_label("Token (se envía como Authorization: Bearer …)", cx))
+                .child(Input::new(&self.auth_token))
+                .into_any_element(),
+            Auth::Basic { .. } => v_flex()
+                .gap_1()
+                .child(field_label("Usuario", cx))
+                .child(Input::new(&self.auth_user))
+                .child(field_label("Contraseña", cx))
+                .child(Input::new(&self.auth_pass).mask_toggle())
+                .into_any_element(),
+            Auth::ApiKey { location, .. } => v_flex()
+                .gap_1()
+                .child(field_label("Nombre", cx))
+                .child(Input::new(&self.auth_key))
+                .child(field_label("Valor", cx))
+                .child(Input::new(&self.auth_value))
+                .child(field_label("Enviar en", cx))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(
+                            Button::new("ak-header")
+                                .label("Encabezado")
+                                .small()
+                                .selected(location == ApiKeyLocation::Header)
+                                .on_click(cx.listener(|this, _, _, cx| this.set_apikey_location(ApiKeyLocation::Header, cx))),
+                        )
+                        .child(
+                            Button::new("ak-query")
+                                .label("Query params")
+                                .small()
+                                .selected(location == ApiKeyLocation::Query)
+                                .on_click(cx.listener(|this, _, _, cx| this.set_apikey_location(ApiKeyLocation::Query, cx))),
+                        ),
+                )
+                .into_any_element(),
+        };
+        v_flex()
+            .gap_3()
+            .max_w(px(560.))
+            .child(h_flex().gap_2().child(field_label("Tipo", cx)).child(picker))
+            .child(body)
+    }
+
+    fn render_body(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let body = &self.tab().req.body;
+        let mode = body.mode;
+        let lang = body.raw_lang;
+        let muted = cx.theme().muted_foreground;
+        let mut modes = h_flex().gap_1().flex_wrap();
+        for m in BodyMode::ALL {
+            modes = modes.child(
+                Button::new(SharedString::from(format!("bm-{}", m.label())))
+                    .label(match m {
+                        BodyMode::None => "ninguno",
+                        other => other.label(),
+                    })
+                    .xsmall()
+                    .ghost()
+                    .selected(m == mode)
+                    .on_click(cx.listener(move |this, _, w, cx| this.set_body_mode(m, w, cx))),
+            );
+        }
+        if mode == BodyMode::Raw {
+            modes = modes.child(div().w(px(8.))).child(
+                Button::new("raw-lang")
+                    .label(lang.label())
+                    .xsmall()
+                    .outline()
+                    .dropdown_menu(move |mut menu, _, _| {
+                        for l in RawLang::ALL {
+                            menu = menu.item(
+                                PopupMenuItem::new(l.label())
+                                    .checked(l == lang)
+                                    .on_click(act(&view, move |this, _, cx| this.set_raw_lang(l, cx))),
+                            );
+                        }
+                        menu
+                    }),
+            );
+        }
+        let content: AnyElement = match mode {
+            BodyMode::None => div().text_color(muted).child("Esta petición no tiene cuerpo.").into_any_element(),
+            BodyMode::Raw => Editor::new(&self.raw).h(px(220.)).into_any_element(),
+            BodyMode::UrlEncoded | BodyMode::FormData => v_flex()
+                .gap_1()
+                .when(mode == BodyMode::FormData, |d| {
+                    d.child(field_label("Para adjuntar un archivo escribí @ y la ruta, por ejemplo @/home/yo/foto.png", cx))
+                })
+                .child(self.form.clone())
+                .into_any_element(),
+            BodyMode::Binary => v_flex()
+                .gap_1()
+                .child(field_label("Se envía el contenido del archivo tal cual", cx))
+                .child(Input::new(&self.binary))
+                .into_any_element(),
+            BodyMode::GraphQl => v_flex()
+                .gap_1()
+                .child(field_label("Consulta", cx))
+                .child(Editor::new(&self.gql_query).h(px(160.)))
+                .child(field_label("Variables (JSON)", cx))
+                .child(Editor::new(&self.gql_vars).h(px(90.)))
+                .into_any_element(),
+        };
+        v_flex().gap_2().child(modes).child(content)
+    }
+
+    // ================= respuesta =================
+
+    fn render_response(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        match self.tab().req.kind {
+            RequestKind::WebSocket => self.render_ws_response(window, cx).into_any_element(),
+            RequestKind::Grpc => self.render_grpc_response(window, cx).into_any_element(),
+            RequestKind::Http => self.render_http_response(window, cx).into_any_element(),
+        }
+    }
+
+    fn render_http_response(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let shell = v_flex().size_full().border_t_1().border_color(theme.border).px_4().pt_3();
+        let t = self.tab();
+        if t.sending {
+            return shell.child(
+                loading_state("Esperando la respuesta…", cx)
+                    .child(Button::new("cancel2").label("Cancelar").small().outline().on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))),
+            );
+        }
+        let r = match &t.response {
+            None => {
+                return shell.child(empty_state(
+                    IconName::Globe,
+                    "Todavía no hay respuesta",
+                    "Escribí una URL y tocá Enviar.",
+                    Some("Ctrl+Enter"),
+                    cx,
+                ));
+            }
+            Some(RespState::Cancelled) => {
+                return shell.child(empty_state(
+                    IconName::CircleX,
+                    "Petición cancelada",
+                    "Tocá Enviar para probar de nuevo.",
+                    None,
+                    cx,
+                ));
+            }
+            Some(RespState::Err(e)) => {
+                return shell.child(error_state("No se pudo completar la petición", e.clone(), cx));
+            }
+            Some(RespState::Ok(r)) => r,
+        };
+
+        let status = r.status;
+        let is_json = r.is_json();
+        let binary = r.is_binary();
+        let ctype = r.content_type().to_string();
+        let size = r.body.len();
+        let headers = r.headers.clone();
+        let cookies = r.cookies.clone();
+        let sent = r.sent.clone();
+        let final_url = r.final_url.clone();
+        let stats = stats_row()
+            .child(status_pill(format!("{} {}", status, r.status_text), status_color(status)))
+            .child(meta_line(
+                vec![
+                    format!("{:.0} ms", r.total_ms),
+                    format!("primer byte {:.0} ms", r.ttfb_ms),
+                    human_size(size),
+                    r.http_version.clone(),
+                ],
+                cx,
+            ))
+            .child(div().flex_1())
+            .child(Button::new("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.copy_response(w, cx))))
+            .child(Button::new("save-resp").label("Guardar…").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.save_response_file(w, cx))));
+
+        let content: AnyElement = match self.resp_section {
+            0 if binary => v_flex()
+                .p_4()
+                .gap_1()
+                .text_color(muted)
+                .child(format!("Respuesta binaria ({ctype}, {}).", human_size(size)))
+                .child("Usá Guardar… para escribirla en un archivo.")
+                .into_any_element(),
+            0 => div()
+                .size_full()
+                .child(Editor::new(&self.resp_body).readonly(true).h(relative(1.)))
+                .into_any_element(),
+            1 => kv_list("resp-h", headers, cx).into_any_element(),
+            2 => {
+                if cookies.is_empty() {
+                    div().p_2().text_color(muted).child("La respuesta no trajo cookies.").into_any_element()
+                } else {
+                    kv_list(
+                        "resp-c",
+                        cookies
+                            .into_iter()
+                            .map(|c| {
+                                let mut extra = vec![];
+                                if !c.domain.is_empty() {
+                                    extra.push(format!("dominio {}", c.domain));
+                                }
+                                if !c.path.is_empty() {
+                                    extra.push(format!("ruta {}", c.path));
+                                }
+                                if c.http_only {
+                                    extra.push("HttpOnly".into());
+                                }
+                                if c.secure {
+                                    extra.push("Secure".into());
+                                }
+                                let v = if extra.is_empty() { c.value } else { format!("{}   ({})", c.value, extra.join(", ")) };
+                                (c.name, v)
+                            })
+                            .collect(),
+                        cx,
+                    )
+                    .into_any_element()
+                }
+            }
+            _ => {
+                let mut rows = vec![("Método".to_string(), sent.method), ("URL".to_string(), sent.url)];
+                if final_url != rows[1].1 {
+                    rows.push(("URL final".into(), final_url));
+                }
+                rows.extend(sent.headers);
+                kv_list("resp-s", rows, cx).into_any_element()
+            }
+        };
+        let n_headers = r.headers.len();
+        let n_cookies = r.cookies.len();
+        shell
+            .gap_1()
+            .child(stats)
+            .child(
+                TabBar::new("resp-tabs")
+                    .underline()
+                    .small()
+                    .selected_index(self.resp_section)
+                    .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                        this.resp_section = *ix;
+                        cx.notify();
+                    }))
+                    .child(Tab::new().label(if is_json { "Cuerpo · JSON" } else { "Cuerpo" }))
+                    .child(Tab::new().label(format!("Encabezados ({n_headers})")))
+                    .child(Tab::new().label(format!("Cookies ({n_cookies})")))
+                    .child(Tab::new().label("Petición enviada")),
+            )
+            .child(div().id("resp-content").flex_1().min_h_0().pb_2().overflow_y_scrollbar().child(content))
+    }
+}
+
+pub(crate) fn kv_list(id: &str, rows: Vec<(String, String)>, cx: &App) -> impl IntoElement {
+    let theme = cx.theme();
+    v_flex().id(SharedString::from(id.to_string())).py_1().children(rows.into_iter().map(|(k, v)| {
+        h_flex()
+            .items_start()
+            .gap_3()
+            .py_1()
+            .border_b_1()
+            .border_color(theme.border)
+            .child(div().w(px(220.)).flex_shrink_0().font_weight(FontWeight::SEMIBOLD).child(k))
+            .child(div().flex_1().text_color(theme.muted_foreground).child(v))
+    }))
+}
+
+// ================= diálogos =================
+
+#[derive(Clone, Copy)]
+pub enum NameDialog {
+    NewCollection,
+    Rename(Uuid),
+    RenameRequest,
+}
+
+fn footer(view: &WeakEntity<Estafeta>, ok: &'static str, f: impl Fn(&mut Estafeta, &mut Window, &mut Context<Estafeta>) -> bool + 'static) -> impl IntoElement {
+    let view = view.clone();
+    h_flex()
+        .gap_2()
+        .justify_end()
+        .w_full()
+        .child(Button::new("dlg-cancel").label("Cancelar").on_click(|_, w, cx| w.close_dialog(cx)))
+        .child(Button::new("dlg-ok").label(ok).primary().on_click(move |_, w, cx| {
+            let close = view.update(cx, |this, cx| f(this, w, cx)).unwrap_or(true);
+            if close {
+                w.close_dialog(cx);
+            }
+        }))
+}
+
+impl Estafeta {
+    pub fn open_import_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        self.dlg_text.update(cx, |s, cx| s.set_value("", window, cx));
+        let view = cx.entity().downgrade();
+        let text = self.dlg_text.clone();
+        window.open_dialog(cx, move |d, _, cx| {
+            d.title("Importar")
+                .w(px(680.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(field_label("Colección o entorno de Postman (v2.0 o v2.1), o un comando cURL.", cx))
+                        .child(Textarea::new(&text).h(px(280.)))
+                        .child(
+                            Button::new("imp-file")
+                                .label("Elegir archivo…")
+                                .small()
+                                .on_click(act(&view, |this, w, cx| this.pick_import_file(w, cx))),
+                        ),
+                )
+                .footer(footer(&view, "Importar", |this, w, cx| {
+                    let t = this.dlg_text.read(cx).value().to_string();
+                    match this.import_text(&t, w, cx) {
+                        Ok(()) => true,
+                        Err(e) => {
+                            w.push_notification(format!("No se pudo importar: {e}"), cx);
+                            false
+                        }
+                    }
+                }))
+        });
+    }
+
+    pub fn open_name_dialog(&mut self, kind: NameDialog, window: &mut Window, cx: &mut Cx) {
+        let (title, current) = match kind {
+            NameDialog::NewCollection => ("Nueva colección", String::new()),
+            NameDialog::Rename(id) => ("Renombrar colección", self.ws.collection(id).map(|c| c.name.clone()).unwrap_or_default()),
+            NameDialog::RenameRequest => ("Renombrar petición", self.tab().req.name.clone()),
+        };
+        self.dlg_name.update(cx, |s, cx| {
+            s.set_value(current, window, cx);
+            s.focus(window, cx);
+        });
+        let view = cx.entity().downgrade();
+        let name = self.dlg_name.clone();
+        window.open_dialog(cx, move |d, _, cx| {
+            d.title(title)
+                .w(px(420.))
+                .child(v_flex().gap_1().child(field_label("Nombre", cx)).child(Input::new(&name)))
+                .footer(footer(&view, "Aceptar", move |this, _, cx| {
+                    let n = this.dlg_name.read(cx).value().to_string();
+                    match kind {
+                        NameDialog::NewCollection => this.new_collection(n, cx),
+                        NameDialog::Rename(id) => this.rename_collection(id, n, cx),
+                        NameDialog::RenameRequest => {
+                            if !n.trim().is_empty() {
+                                let t = this.tab_mut();
+                                t.req.name = n.trim().to_string();
+                                t.dirty = true;
+                                cx.notify();
+                            }
+                        }
+                    }
+                    true
+                }))
+        });
+    }
+
+    pub fn open_save_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        let name = self.tab().req.name.clone();
+        self.dlg_name.update(cx, |s, cx| s.set_value(name, window, cx));
+        self.dlg_name2.update(cx, |s, cx| s.set_value("", window, cx));
+        self.dlg_coll = self.tab().coll.or(self.ws.collections.first().map(|c| c.id));
+        let view = cx.entity().downgrade();
+        let (name_in, coll_in) = (self.dlg_name.clone(), self.dlg_name2.clone());
+        window.open_dialog(cx, move |d, _, cx| {
+            let Some(this) = view.upgrade() else { return d };
+            let this = this.read(cx);
+            let selected = this.dlg_coll;
+            let colls: Vec<(Uuid, String)> = this.ws.collections.iter().map(|c| (c.id, c.name.clone())).collect();
+            let mut list = v_flex().gap_1();
+            for (id, n) in colls {
+                list = list.child(
+                    Button::new(SharedString::from(format!("save-c-{id}")))
+                        .label(n)
+                        .small()
+                        .ghost()
+                        .selected(selected == Some(id))
+                        .on_click(act(&view, move |this, _, cx| {
+                            this.dlg_coll = Some(id);
+                            cx.notify();
+                        })),
+                );
+            }
+            list = list.child(
+                Button::new("save-c-new")
+                    .label("Nueva colección")
+                    .icon(IconName::Plus)
+                    .small()
+                    .ghost()
+                    .selected(selected.is_none())
+                    .on_click(act(&view, |this, _, cx| {
+                        this.dlg_coll = None;
+                        cx.notify();
+                    })),
+            );
+            d.title("Guardar petición")
+                .w(px(460.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(field_label("Nombre de la petición", cx))
+                        .child(Input::new(&name_in))
+                        .child(field_label("Guardar en", cx))
+                        .child(list)
+                        .when(selected.is_none(), |d| {
+                            d.child(field_label("Nombre de la colección nueva", cx)).child(Input::new(&coll_in))
+                        }),
+                )
+                .footer(footer(&view, "Guardar", |this, w, cx| {
+                    let n = this.dlg_name.read(cx).value().to_string();
+                    let c = this.dlg_name2.read(cx).value().to_string();
+                    let target = this.dlg_coll;
+                    this.save_into(target, n, c, w, cx);
+                    true
+                }))
+        });
+    }
+
+    pub fn open_env_dialog(&mut self, target: EnvTarget, window: &mut Window, cx: &mut Cx) {
+        let (name, vars) = self.env_vars(target);
+        self.dlg_env = target;
+        self.dlg_name.update(cx, |s, cx| s.set_value(name, window, cx));
+        self.dlg_kv.update(cx, |e, cx| e.set_rows(&vars, window, cx));
+        let title = match target {
+            EnvTarget::New => "Nuevo entorno",
+            EnvTarget::Env(_) => "Editar entorno",
+            EnvTarget::Globals => "Variables globales",
+            EnvTarget::CollectionVars(_) => "Variables de la colección",
+        };
+        let view = cx.entity().downgrade();
+        let (name_in, kv) = (self.dlg_name.clone(), self.dlg_kv.clone());
+        window.open_dialog(cx, move |d, _, cx| {
+            d.title(title)
+                .w(px(640.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .when(target != EnvTarget::Globals, |d| d.child(field_label("Nombre", cx)).child(Input::new(&name_in)))
+                        .child(field_label("Usalas en URL, encabezados o cuerpo como {{nombre}}.", cx))
+                        .child(div().id("env-kv").max_h(px(360.)).overflow_y_scrollbar().child(kv.clone())),
+                )
+                .footer(footer(&view, "Guardar", |this, _, cx| {
+                    let n = this.dlg_name.read(cx).value().to_string();
+                    let vars = this.dlg_kv.read(cx).rows(cx);
+                    let target = this.dlg_env;
+                    this.save_env(target, n, vars, cx);
+                    true
+                }))
+        });
+    }
+
+    pub fn open_settings_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        let s = self.ws.settings.clone();
+        self.dlg_name.update(cx, |e, cx| e.set_value(s.timeout_secs.to_string(), window, cx));
+        self.dlg_name2.update(cx, |e, cx| e.set_value(s.proxy.clone(), window, cx));
+        self.dlg_flag_a = s.verify_tls;
+        self.dlg_flag_b = s.follow_redirects;
+        let view = cx.entity().downgrade();
+        let (timeout, proxy) = (self.dlg_name.clone(), self.dlg_name2.clone());
+        window.open_dialog(cx, move |d, _, cx| {
+            let Some(this) = view.upgrade() else { return d };
+            let (verify, follow) = {
+                let t = this.read(cx);
+                (t.dlg_flag_a, t.dlg_flag_b)
+            };
+            let data = estafeta_core::store::data_dir();
+            d.title("Ajustes")
+                .w(px(480.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(field_label("Tiempo máximo de espera (segundos)", cx))
+                        .child(Input::new(&timeout))
+                        .child(field_label("Proxy (vacío usa el del sistema)", cx))
+                        .child(Input::new(&proxy))
+                        .child(
+                            Checkbox::new("set-verify")
+                                .label("Verificar certificados TLS")
+                                .checked(verify)
+                                .on_click({
+                                    let v = view.clone();
+                                    move |on: &bool, _, cx| {
+                                        let on = *on;
+                                        let _ = v.update(cx, |this, cx| {
+                                            this.dlg_flag_a = on;
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        )
+                        .child(
+                            Checkbox::new("set-follow")
+                                .label("Seguir redirecciones")
+                                .checked(follow)
+                                .on_click({
+                                    let v = view.clone();
+                                    move |on: &bool, _, cx| {
+                                        let on = *on;
+                                        let _ = v.update(cx, |this, cx| {
+                                            this.dlg_flag_b = on;
+                                            cx.notify();
+                                        });
+                                    }
+                                }),
+                        )
+                        .child(field_label("Los datos se guardan en:", cx))
+                        .child(div().text_xs().child(data.display().to_string())),
+                )
+                .footer(footer(&view, "Guardar", |this, w, cx| {
+                    let t = this.dlg_name.read(cx).value().to_string();
+                    let p = this.dlg_name2.read(cx).value().to_string();
+                    let (a, b) = (this.dlg_flag_a, this.dlg_flag_b);
+                    this.apply_settings(t, p, a, b, w, cx);
+                    true
+                }))
+        });
+    }
+
+    pub fn open_runner_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
+        let view = cx.entity().downgrade();
+        window.open_dialog(cx, move |d, _, cx| {
+            let Some(this) = view.upgrade() else { return d };
+            let this = this.read(cx);
+            let Some(run) = &this.runner else { return d.title("Ejecutar colección") };
+            let theme = cx.theme();
+            let ok = run.rows.iter().filter(|r| r.ok()).count();
+            let skipped = run.rows.iter().filter(|r| r.skipped).count();
+            let failed = run.rows.len() - ok - skipped;
+            let summary = if run.done {
+                let extra = if skipped > 0 { format!(", {skipped} sin ejecutar (WebSocket)") } else { String::new() };
+                format!("Terminó: {ok} correctas, {failed} con error{extra}, de {}.", run.total)
+            } else {
+                format!("Ejecutando {} de {}…", run.rows.len() + 1, run.total)
+            };
+            let rows = v_flex().children(run.rows.iter().map(|r| {
+                h_flex()
+                    .items_center()
+                    .gap_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child({
+                        let (label, color) = match r.kind {
+                            RequestKind::WebSocket => ("WS", palette::cyan()),
+                            RequestKind::Grpc => ("gRPC", palette::violet()),
+                            RequestKind::Http => (method_short(r.method), method_color(r.method)),
+                        };
+                        div().w(px(48.)).text_xs().font_weight(FontWeight::BOLD).text_color(color).child(label)
+                    })
+                    .child(div().flex_1().truncate().child(r.name.clone()))
+                    .child(div().w(px(96.)).flex().child(match (r.skipped, r.grpc_code, r.status) {
+                        (true, _, _) => status_pill("omitida", theme.muted_foreground),
+                        (_, Some(c), _) => status_pill(estafeta_core::grpc::code_name(c), grpc_code_color(c)),
+                        (_, None, Some(s)) => status_pill(s.to_string(), status_color(s)),
+                        _ => status_pill("error", palette::red()),
+                    }))
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .text_right()
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(if r.skipped { String::new() } else { format!("{:.0} ms", r.ms) }),
+                    )
+            }));
+            let errors = v_flex().gap_1().children(run.rows.iter().filter_map(|r| {
+                r.error.as_ref().map(|e| div().text_xs().text_color(theme.danger).child(format!("{}: {e}", r.name)))
+            }));
+            d.title(format!("Ejecutar «{}»", run.collection))
+                .w(px(640.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(div().child(summary))
+                        .child(div().id("runner-rows").max_h(px(380.)).overflow_y_scrollbar().child(rows).child(errors)),
+                )
+                .footer(
+                    h_flex()
+                        .justify_end()
+                        .w_full()
+                        .child(Button::new("run-close").label("Cerrar").primary().on_click(|_, w, cx| w.close_dialog(cx))),
+                )
+        });
+    }
+}

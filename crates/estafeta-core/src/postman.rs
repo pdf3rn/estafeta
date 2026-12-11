@@ -1,0 +1,514 @@
+//! Importar y exportar colecciones y entornos en formato Postman (v2.0 y v2.1).
+
+use serde_json::{json, Map, Value};
+
+use crate::model::*;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("JSON inválido: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("No parece una colección ni un entorno de Postman")]
+    Unknown,
+}
+
+/// Lo que se encontró en un archivo importado.
+#[derive(Debug)]
+pub enum Imported {
+    Collection(Collection),
+    Environment(Environment),
+}
+
+/// Detecta si el JSON es una colección o un entorno de Postman y lo convierte.
+pub fn import(text: &str) -> Result<Imported, ImportError> {
+    let v: Value = serde_json::from_str(text)?;
+    if v.get("info").is_some() && v.get("item").is_some() {
+        return Ok(Imported::Collection(collection_from_value(&v)));
+    }
+    if v.get("values").map(|x| x.is_array()).unwrap_or(false) {
+        return Ok(Imported::Environment(environment_from_value(&v)));
+    }
+    Err(ImportError::Unknown)
+}
+
+fn s(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Null) | None => String::new(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn description(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::Object(o)) => s(o.get("content")),
+        other => s(other),
+    }
+}
+
+fn kv_list(v: Option<&Value>) -> Vec<KeyValue> {
+    v.and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|e| KeyValue {
+                    enabled: !e.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false)
+                        && e.get("enabled").and_then(|d| d.as_bool()).unwrap_or(true),
+                    key: s(e.get("key")),
+                    value: s(e.get("value")),
+                    description: description(e.get("description")),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn environment_from_value(v: &Value) -> Environment {
+    Environment {
+        id: uuid::Uuid::new_v4(),
+        name: s(v.get("name")),
+        variables: kv_list(v.get("values")),
+    }
+}
+
+pub fn collection_from_value(v: &Value) -> Collection {
+    let info = v.get("info");
+    Collection {
+        id: uuid::Uuid::new_v4(),
+        name: s(info.and_then(|i| i.get("name"))),
+        description: description(info.and_then(|i| i.get("description"))),
+        items: items(v.get("item")),
+        variables: kv_list(v.get("variable")),
+        auth: auth(v.get("auth")).unwrap_or(Auth::None),
+    }
+}
+
+fn items(v: Option<&Value>) -> Vec<Item> {
+    v.and_then(|x| x.as_array())
+        .map(|arr| arr.iter().filter_map(item).collect())
+        .unwrap_or_default()
+}
+
+fn item(v: &Value) -> Option<Item> {
+    let name = s(v.get("name"));
+    if v.get("item").is_some() {
+        return Some(Item::Folder(Folder {
+            id: uuid::Uuid::new_v4(),
+            name,
+            description: description(v.get("description")),
+            items: items(v.get("item")),
+            auth: auth(v.get("auth")).unwrap_or(Auth::Inherit),
+        }));
+    }
+    let r = v.get("request")?;
+    let mut req = Request {
+        name,
+        auth: Auth::Inherit,
+        ..Default::default()
+    };
+    match r {
+        Value::String(url) => {
+            req.url = url.clone();
+        }
+        Value::Object(o) => {
+            req.method = Method::parse(&s(o.get("method"))).unwrap_or(Method::Get);
+            req.url = url(o.get("url"));
+            req.headers = kv_list(o.get("header"));
+            req.description = description(o.get("description").or(v.get("description")));
+            if let Some(a) = auth(o.get("auth")) {
+                req.auth = a;
+            }
+            req.body = body(o.get("body"));
+        }
+        _ => return None,
+    }
+    req.sync_params_from_url();
+    // params desactivados de la query de Postman
+    if let Some(Value::Object(u)) = r.get("url") {
+        for q in kv_list(u.get("query")).into_iter().filter(|q| !q.enabled) {
+            req.params.push(q);
+        }
+    }
+    Some(Item::Request(req))
+}
+
+fn url(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Object(o)) => {
+            if let Some(raw) = o.get("raw").and_then(|r| r.as_str()) {
+                return raw.to_string();
+            }
+            // reconstruir desde partes
+            let protocol = s(o.get("protocol"));
+            let host = match o.get("host") {
+                Some(Value::Array(a)) => a.iter().map(|x| s(Some(x))).collect::<Vec<_>>().join("."),
+                other => s(other),
+            };
+            let path = match o.get("path") {
+                Some(Value::Array(a)) => a.iter().map(|x| s(Some(x))).collect::<Vec<_>>().join("/"),
+                other => s(other),
+            };
+            let mut out = String::new();
+            if !protocol.is_empty() {
+                out.push_str(&protocol);
+                out.push_str("://");
+            }
+            out.push_str(&host);
+            if !path.is_empty() {
+                out.push('/');
+                out.push_str(path.trim_start_matches('/'));
+            }
+            let q: Vec<KeyValue> = kv_list(o.get("query"));
+            crate::urlparts::join_query(&out, &q)
+        }
+        _ => String::new(),
+    }
+}
+
+/// Lee los valores de auth tanto en formato v2.1 (lista key/value) como v2.0 (objeto).
+fn auth_field(o: &Map<String, Value>, kind: &str, field: &str) -> String {
+    match o.get(kind) {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .find(|e| e.get("key").and_then(|k| k.as_str()) == Some(field))
+            .map(|e| s(e.get("value")))
+            .unwrap_or_default(),
+        Some(Value::Object(m)) => s(m.get(field)),
+        _ => String::new(),
+    }
+}
+
+fn auth(v: Option<&Value>) -> Option<Auth> {
+    let o = v?.as_object()?;
+    let t = o.get("type")?.as_str()?;
+    Some(match t {
+        "noauth" => Auth::None,
+        "bearer" => Auth::Bearer {
+            token: auth_field(o, "bearer", "token"),
+        },
+        "basic" => Auth::Basic {
+            username: auth_field(o, "basic", "username"),
+            password: auth_field(o, "basic", "password"),
+        },
+        "apikey" => Auth::ApiKey {
+            key: auth_field(o, "apikey", "key"),
+            value: auth_field(o, "apikey", "value"),
+            location: if auth_field(o, "apikey", "in") == "query" {
+                ApiKeyLocation::Query
+            } else {
+                ApiKeyLocation::Header
+            },
+        },
+        // tipos aún no soportados (oauth2, digest, aws...): se dejan heredados
+        _ => Auth::Inherit,
+    })
+}
+
+fn body(v: Option<&Value>) -> Body {
+    let mut b = Body::default();
+    let Some(o) = v.and_then(|x| x.as_object()) else {
+        return b;
+    };
+    match o.get("mode").and_then(|m| m.as_str()).unwrap_or("") {
+        "raw" => {
+            b.mode = BodyMode::Raw;
+            b.raw = s(o.get("raw"));
+            let lang = o
+                .get("options")
+                .and_then(|x| x.get("raw"))
+                .and_then(|x| x.get("language"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("text");
+            b.raw_lang = match lang {
+                "json" => RawLang::Json,
+                "xml" => RawLang::Xml,
+                "html" => RawLang::Html,
+                "javascript" => RawLang::JavaScript,
+                _ => RawLang::Text,
+            };
+        }
+        "urlencoded" => {
+            b.mode = BodyMode::UrlEncoded;
+            b.urlencoded = kv_list(o.get("urlencoded"));
+        }
+        "formdata" => {
+            b.mode = BodyMode::FormData;
+            b.form_data = o
+                .get("formdata")
+                .and_then(|x| x.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(|e| {
+                            let is_file = e.get("type").and_then(|t| t.as_str()) == Some("file");
+                            FormField {
+                                enabled: !e.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false),
+                                key: s(e.get("key")),
+                                value: if is_file {
+                                    match e.get("src") {
+                                        Some(Value::Array(a)) => a.first().map(|x| s(Some(x))).unwrap_or_default(),
+                                        other => s(other),
+                                    }
+                                } else {
+                                    s(e.get("value"))
+                                },
+                                kind: if is_file { FormFieldKind::File } else { FormFieldKind::Text },
+                            }
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        "file" => {
+            b.mode = BodyMode::Binary;
+            b.binary_path = s(o.get("file").and_then(|f| f.get("src")));
+        }
+        "graphql" => {
+            b.mode = BodyMode::GraphQl;
+            let g = o.get("graphql");
+            b.graphql_query = s(g.and_then(|g| g.get("query")));
+            b.graphql_variables = s(g.and_then(|g| g.get("variables")));
+        }
+        _ => {}
+    }
+    b
+}
+
+// ---------------------------------------------------------------- exportar
+
+fn kv_json(list: &[KeyValue]) -> Value {
+    Value::Array(
+        list.iter()
+            .filter(|k| !k.is_blank())
+            .map(|k| {
+                let mut o = json!({"key": k.key, "value": k.value});
+                if !k.enabled {
+                    o["disabled"] = json!(true);
+                }
+                if !k.description.is_empty() {
+                    o["description"] = json!(k.description);
+                }
+                o
+            })
+            .collect(),
+    )
+}
+
+fn auth_json(a: &Auth) -> Option<Value> {
+    let kv = |pairs: &[(&str, &str)]| {
+        Value::Array(
+            pairs
+                .iter()
+                .map(|(k, v)| json!({"key": k, "value": v, "type": "string"}))
+                .collect(),
+        )
+    };
+    Some(match a {
+        Auth::Inherit => return None,
+        Auth::None => json!({"type": "noauth"}),
+        Auth::Bearer { token } => json!({"type": "bearer", "bearer": kv(&[("token", token)])}),
+        Auth::Basic { username, password } => {
+            json!({"type": "basic", "basic": kv(&[("username", username), ("password", password)])})
+        }
+        Auth::ApiKey { key, value, location } => json!({"type": "apikey", "apikey": kv(&[
+            ("key", key),
+            ("value", value),
+            ("in", if *location == ApiKeyLocation::Query { "query" } else { "header" }),
+        ])}),
+    })
+}
+
+fn body_json(b: &Body) -> Option<Value> {
+    Some(match b.mode {
+        BodyMode::None => return None,
+        BodyMode::Raw => {
+            let lang = match b.raw_lang {
+                RawLang::Json => "json",
+                RawLang::Text => "text",
+                RawLang::Xml => "xml",
+                RawLang::Html => "html",
+                RawLang::JavaScript => "javascript",
+            };
+            json!({"mode": "raw", "raw": b.raw, "options": {"raw": {"language": lang}}})
+        }
+        BodyMode::UrlEncoded => json!({"mode": "urlencoded", "urlencoded": kv_json(&b.urlencoded)}),
+        BodyMode::FormData => json!({"mode": "formdata", "formdata": b.form_data.iter().filter(|f| !f.is_blank()).map(|f| {
+            let mut o = match f.kind {
+                FormFieldKind::Text => json!({"key": f.key, "value": f.value, "type": "text"}),
+                FormFieldKind::File => json!({"key": f.key, "src": f.value, "type": "file"}),
+            };
+            if !f.enabled { o["disabled"] = json!(true); }
+            o
+        }).collect::<Vec<_>>()}),
+        BodyMode::Binary => json!({"mode": "file", "file": {"src": b.binary_path}}),
+        BodyMode::GraphQl => json!({"mode": "graphql", "graphql": {"query": b.graphql_query, "variables": b.graphql_variables}}),
+    })
+}
+
+/// El formato de colección v2.1 de Postman solo describe peticiones HTTP;
+/// las de WebSocket y gRPC se dejan fuera al exportar.
+fn items_json(items: &[Item]) -> Vec<Value> {
+    items
+        .iter()
+        .filter(|i| !matches!(i, Item::Request(r) if !r.kind.is_http()))
+        .map(item_json)
+        .collect()
+}
+
+fn item_json(it: &Item) -> Value {
+    match it {
+        Item::Folder(f) => {
+            let mut o = json!({"name": f.name, "item": items_json(&f.items)});
+            if !f.description.is_empty() {
+                o["description"] = json!(f.description);
+            }
+            if let Some(a) = auth_json(&f.auth) {
+                o["auth"] = a;
+            }
+            o
+        }
+        Item::Request(r) => {
+            let (base, _) = crate::urlparts::split_query(&r.url);
+            let mut url = json!({"raw": r.url});
+            // host/path aproximados para que Postman muestre bien la URL
+            let no_scheme = base.split("://").nth(1).unwrap_or(&base);
+            let mut segs = no_scheme.splitn(2, '/');
+            url["host"] = json!(segs.next().unwrap_or("").split('.').collect::<Vec<_>>());
+            if let Some(p) = segs.next() {
+                url["path"] = json!(p.split('/').collect::<Vec<_>>());
+            }
+            if let Some(proto) = base.split("://").next().filter(|_| base.contains("://")) {
+                url["protocol"] = json!(proto);
+            }
+            if !r.params.is_empty() {
+                url["query"] = kv_json(&r.params);
+            }
+            let mut req = json!({
+                "method": r.method.as_str(),
+                "header": kv_json(&r.headers),
+                "url": url,
+            });
+            if let Some(b) = body_json(&r.body) {
+                req["body"] = b;
+            }
+            if let Some(a) = auth_json(&r.auth) {
+                req["auth"] = a;
+            }
+            if !r.description.is_empty() {
+                req["description"] = json!(r.description);
+            }
+            json!({"name": r.name, "request": req, "response": []})
+        }
+    }
+}
+
+/// Exporta en formato Postman Collection v2.1.
+pub fn export_collection(c: &Collection) -> String {
+    let mut v = json!({
+        "info": {
+            "_postman_id": c.id.to_string(),
+            "name": c.name,
+            "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+        },
+        "item": items_json(&c.items),
+    });
+    if !c.description.is_empty() {
+        v["info"]["description"] = json!(c.description);
+    }
+    if !c.variables.is_empty() {
+        v["variable"] = kv_json(&c.variables);
+    }
+    if let Some(a) = auth_json(&c.auth) {
+        v["auth"] = a;
+    }
+    serde_json::to_string_pretty(&v).expect("json")
+}
+
+/// Exporta un entorno en formato Postman.
+pub fn export_environment(e: &Environment) -> String {
+    let v = json!({
+        "id": e.id.to_string(),
+        "name": e.name,
+        "values": e.variables.iter().filter(|k| !k.is_blank()).map(|k| json!({
+            "key": k.key, "value": k.value, "enabled": k.enabled, "type": "default"
+        })).collect::<Vec<_>>(),
+        "_postman_variable_scope": "environment",
+    });
+    serde_json::to_string_pretty(&v).expect("json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{
+      "info": {"name": "Demo", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+      "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{token}}"}]},
+      "variable": [{"key": "base", "value": "https://httpbin.org"}],
+      "item": [
+        {"name": "Users", "item": [
+          {"name": "List", "request": {"method": "GET", "header": [{"key": "Accept", "value": "application/json"}],
+            "url": {"raw": "{{base}}/get?page=1", "host": ["{{base}}"], "path": ["get"],
+                    "query": [{"key": "page", "value": "1"}, {"key": "off", "value": "x", "disabled": true}]}}},
+          {"name": "Create", "request": {"method": "POST", "url": "{{base}}/post",
+            "body": {"mode": "raw", "raw": "{\"a\":1}", "options": {"raw": {"language": "json"}}}}}
+        ]},
+        {"name": "Public", "request": {"method": "GET", "auth": {"type": "noauth"}, "url": "{{base}}/uuid"}}
+      ]
+    }"#;
+
+    #[test]
+    fn import_collection() {
+        let Imported::Collection(c) = import(SAMPLE).unwrap() else { panic!() };
+        assert_eq!(c.name, "Demo");
+        assert_eq!(c.variables[0].key, "base");
+        let reqs = c.requests();
+        assert_eq!(reqs.len(), 3);
+        assert_eq!(reqs[0].0, "Users / List");
+        assert_eq!(reqs[0].1.params.len(), 2);
+        assert!(!reqs[0].1.params[1].enabled);
+        assert_eq!(reqs[1].1.body.mode, BodyMode::Raw);
+        assert_eq!(c.effective_auth(reqs[0].1.id), Auth::Bearer { token: "{{token}}".into() });
+        assert_eq!(c.effective_auth(reqs[2].1.id), Auth::None);
+    }
+
+    #[test]
+    fn export_roundtrip() {
+        let Imported::Collection(c) = import(SAMPLE).unwrap() else { panic!() };
+        let out = export_collection(&c);
+        let Imported::Collection(c2) = import(&out).unwrap() else { panic!() };
+        assert_eq!(c2.requests().len(), 3);
+        assert_eq!(c2.requests()[1].1.body.raw, "{\"a\":1}");
+        assert_eq!(c2.auth, c.auth);
+    }
+
+    #[test]
+    fn import_env() {
+        let Imported::Environment(e) =
+            import(r#"{"name":"Dev","values":[{"key":"token","value":"abc","enabled":true}]}"#).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(e.name, "Dev");
+        assert_eq!(e.variables[0].value, "abc");
+    }
+}
+
+#[cfg(test)]
+mod realtime_export_tests {
+    use super::*;
+    use crate::model::{Collection, Request, RequestKind};
+
+    #[test]
+    fn export_leaves_out_websocket_and_grpc() {
+        let mut c = Collection::new("prueba");
+        let mut http = Request::default();
+        http.name = "uno".into();
+        let mut ws = Request::default();
+        ws.kind = RequestKind::WebSocket;
+        let mut g = Request::default();
+        g.kind = RequestKind::Grpc;
+        c.items = vec![Item::Request(http), Item::Request(ws), Item::Request(g)];
+        let v: Value = serde_json::from_str(&export_collection(&c)).unwrap();
+        assert_eq!(v["item"].as_array().unwrap().len(), 1);
+    }
+}

@@ -1,0 +1,34 @@
+[package]
+name = "estafeta-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.23.1"
+chrono = { version = "0.4.46", features = ["serde"] }
+directories = "6.0.0"
+futures-util = "0.3"
+http = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+prost = "0.14"
+prost-reflect = { version = "0.16", features = ["serde"] }
+prost-types = "0.14"
+protox = "0.10"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "cookies", "multipart", "gzip", "brotli", "deflate", "stream", "http2", "charset", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-platform-verifier = "0.7"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+shell-words = "1.1.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "fs", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+tokio-stream = "0.1"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots", "connect"] }
+tonic = { version = "0.14", default-features = false, features = ["transport", "codegen"] }
+tonic-reflection = "0.14"
+tower = { version = "0.5", features = ["util"] }
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+webpki-roots = "1"

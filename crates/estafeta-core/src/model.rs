@@ -1,0 +1,712 @@
+//! Modelo de datos: peticiones, colecciones, entornos, historial y ajustes.
+
+use std::collections::VecDeque;
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash, Default)]
+#[serde(rename_all = "UPPERCASE")]
+pub enum Method {
+    #[default]
+    Get,
+    Post,
+    Put,
+    Patch,
+    Delete,
+    Head,
+    Options,
+}
+
+impl Method {
+    pub const ALL: [Method; 7] = [
+        Method::Get,
+        Method::Post,
+        Method::Put,
+        Method::Patch,
+        Method::Delete,
+        Method::Head,
+        Method::Options,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Method::Get => "GET",
+            Method::Post => "POST",
+            Method::Put => "PUT",
+            Method::Patch => "PATCH",
+            Method::Delete => "DELETE",
+            Method::Head => "HEAD",
+            Method::Options => "OPTIONS",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Method> {
+        Method::ALL
+            .into_iter()
+            .find(|m| m.as_str().eq_ignore_ascii_case(s.trim()))
+    }
+}
+
+impl std::fmt::Display for Method {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Fila clave/valor que se puede activar o desactivar (params, headers, variables...).
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct KeyValue {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    pub key: String,
+    #[serde(default)]
+    pub value: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl KeyValue {
+    pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            enabled: true,
+            key: key.into(),
+            value: value.into(),
+            description: String::new(),
+        }
+    }
+
+    pub fn is_blank(&self) -> bool {
+        self.key.is_empty() && self.value.is_empty() && self.description.is_empty()
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub enum ApiKeyLocation {
+    #[default]
+    Header,
+    Query,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Auth {
+    /// Hereda la autenticación de la carpeta o colección que la contiene.
+    #[default]
+    Inherit,
+    None,
+    Bearer {
+        token: String,
+    },
+    Basic {
+        username: String,
+        password: String,
+    },
+    ApiKey {
+        key: String,
+        value: String,
+        location: ApiKeyLocation,
+    },
+}
+
+impl Auth {
+    pub fn label(&self) -> &'static str {
+        match self {
+            Auth::Inherit => "Heredar del padre",
+            Auth::None => "Sin autenticación",
+            Auth::Bearer { .. } => "Bearer Token",
+            Auth::Basic { .. } => "Basic Auth",
+            Auth::ApiKey { .. } => "API Key",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum BodyMode {
+    #[default]
+    None,
+    Raw,
+    UrlEncoded,
+    FormData,
+    Binary,
+    GraphQl,
+}
+
+impl BodyMode {
+    pub const ALL: [BodyMode; 6] = [
+        BodyMode::None,
+        BodyMode::FormData,
+        BodyMode::UrlEncoded,
+        BodyMode::Raw,
+        BodyMode::Binary,
+        BodyMode::GraphQl,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            BodyMode::None => "none",
+            BodyMode::Raw => "raw",
+            BodyMode::UrlEncoded => "x-www-form-urlencoded",
+            BodyMode::FormData => "form-data",
+            BodyMode::Binary => "binary",
+            BodyMode::GraphQl => "GraphQL",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RawLang {
+    #[default]
+    Json,
+    Text,
+    Xml,
+    Html,
+    JavaScript,
+}
+
+impl RawLang {
+    pub const ALL: [RawLang; 5] = [
+        RawLang::Json,
+        RawLang::Text,
+        RawLang::Xml,
+        RawLang::Html,
+        RawLang::JavaScript,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            RawLang::Json => "JSON",
+            RawLang::Text => "Text",
+            RawLang::Xml => "XML",
+            RawLang::Html => "HTML",
+            RawLang::JavaScript => "JavaScript",
+        }
+    }
+
+    pub fn content_type(self) -> &'static str {
+        match self {
+            RawLang::Json => "application/json",
+            RawLang::Text => "text/plain",
+            RawLang::Xml => "application/xml",
+            RawLang::Html => "text/html",
+            RawLang::JavaScript => "application/javascript",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum FormFieldKind {
+    #[default]
+    Text,
+    File,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct FormField {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    pub key: String,
+    /// Texto, o ruta del archivo si `kind == File`.
+    #[serde(default)]
+    pub value: String,
+    #[serde(default)]
+    pub kind: FormFieldKind,
+}
+
+impl FormField {
+    pub fn is_blank(&self) -> bool {
+        self.key.is_empty() && self.value.is_empty()
+    }
+}
+
+/// Cuerpo de la petición. Como en Postman, se guardan los datos de todos los
+/// modos para no perder nada al cambiar de uno a otro.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct Body {
+    pub mode: BodyMode,
+    pub raw: String,
+    pub raw_lang: RawLang,
+    pub urlencoded: Vec<KeyValue>,
+    pub form_data: Vec<FormField>,
+    pub binary_path: String,
+    pub graphql_query: String,
+    pub graphql_variables: String,
+}
+
+/// Tipo de petición: HTTP clásico, WebSocket o gRPC.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum RequestKind {
+    #[default]
+    Http,
+    WebSocket,
+    Grpc,
+}
+
+impl RequestKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            RequestKind::Http => "HTTP",
+            RequestKind::WebSocket => "WebSocket",
+            RequestKind::Grpc => "gRPC",
+        }
+    }
+
+    pub fn is_http(&self) -> bool {
+        matches!(self, RequestKind::Http)
+    }
+}
+
+/// Datos propios de una petición WebSocket.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(default)]
+pub struct WsConfig {
+    /// Mensaje que se está escribiendo para enviar.
+    pub message: String,
+    /// Mensajes guardados para reenviar con un clic.
+    pub saved: Vec<String>,
+}
+
+impl WsConfig {
+    pub fn is_empty(&self) -> bool {
+        self.message.is_empty() && self.saved.is_empty()
+    }
+}
+
+/// Datos propios de una petición gRPC.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct GrpcConfig {
+    /// Método completo: `paquete.Servicio/Metodo`.
+    pub method: String,
+    /// Pedir el esquema al servidor (server reflection). Si es `false` se
+    /// usan los archivos .proto.
+    pub use_reflection: bool,
+    pub proto_files: Vec<String>,
+    pub import_paths: Vec<String>,
+    /// Mensaje en JSON. Para métodos con streaming del cliente se puede
+    /// pasar un arreglo JSON: cada elemento es un mensaje.
+    pub message: String,
+}
+
+impl Default for GrpcConfig {
+    fn default() -> Self {
+        Self {
+            method: String::new(),
+            use_reflection: true,
+            proto_files: Vec::new(),
+            import_paths: Vec::new(),
+            message: String::new(),
+        }
+    }
+}
+
+impl GrpcConfig {
+    pub fn is_default(&self) -> bool {
+        *self == GrpcConfig::default()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Request {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub method: Method,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub params: Vec<KeyValue>,
+    #[serde(default)]
+    pub headers: Vec<KeyValue>,
+    #[serde(default)]
+    pub auth: Auth,
+    #[serde(default)]
+    pub body: Body,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Se guarda como "protocol" porque "kind" ya lo usa `Item`.
+    #[serde(default, rename = "protocol", skip_serializing_if = "RequestKind::is_http")]
+    pub kind: RequestKind,
+    #[serde(default, skip_serializing_if = "WsConfig::is_empty")]
+    pub ws: WsConfig,
+    #[serde(default, skip_serializing_if = "GrpcConfig::is_default")]
+    pub grpc: GrpcConfig,
+}
+
+impl Default for Request {
+    fn default() -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: "Nueva petición".into(),
+            method: Method::Get,
+            url: String::new(),
+            params: Vec::new(),
+            headers: Vec::new(),
+            auth: Auth::Inherit,
+            body: Body::default(),
+            description: String::new(),
+            kind: RequestKind::Http,
+            ws: WsConfig::default(),
+            grpc: GrpcConfig::default(),
+        }
+    }
+}
+
+impl Request {
+    pub fn new(method: Method, url: impl Into<String>) -> Self {
+        let mut r = Request {
+            method,
+            url: url.into(),
+            ..Default::default()
+        };
+        r.sync_params_from_url();
+        r
+    }
+
+    /// Reconstruye la tabla de params a partir de la URL. Los params
+    /// desactivados se conservan al final.
+    pub fn sync_params_from_url(&mut self) {
+        let (_, parsed) = crate::urlparts::split_query(&self.url);
+        let disabled: Vec<KeyValue> = self.params.iter().filter(|p| !p.enabled).cloned().collect();
+        let mut new: Vec<KeyValue> = parsed;
+        // conservar descripciones de params que siguen existiendo
+        for p in &mut new {
+            if let Some(old) = self.params.iter().find(|o| o.enabled && o.key == p.key) {
+                p.description = old.description.clone();
+            }
+        }
+        new.extend(disabled);
+        self.params = new;
+    }
+
+    /// Reescribe la query de la URL a partir de los params activos.
+    pub fn sync_url_from_params(&mut self) {
+        let (base, _) = crate::urlparts::split_query(&self.url);
+        self.url = crate::urlparts::join_query(&base, &self.params);
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Folder {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub auth: Auth,
+}
+
+impl Folder {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            description: String::new(),
+            items: Vec::new(),
+            auth: Auth::Inherit,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Item {
+    Folder(Folder),
+    Request(Request),
+}
+
+impl Item {
+    pub fn id(&self) -> Uuid {
+        match self {
+            Item::Folder(f) => f.id,
+            Item::Request(r) => r.id,
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            Item::Folder(f) => &f.name,
+            Item::Request(r) => &r.name,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Collection {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    #[serde(default)]
+    pub variables: Vec<KeyValue>,
+    #[serde(default = "no_auth")]
+    pub auth: Auth,
+}
+
+fn no_auth() -> Auth {
+    Auth::None
+}
+
+impl Collection {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            description: String::new(),
+            items: Vec::new(),
+            variables: Vec::new(),
+            auth: Auth::None,
+        }
+    }
+
+    /// Busca un ítem por id en todo el árbol.
+    pub fn find(&self, id: Uuid) -> Option<&Item> {
+        fn walk(items: &[Item], id: Uuid) -> Option<&Item> {
+            for it in items {
+                if it.id() == id {
+                    return Some(it);
+                }
+                if let Item::Folder(f) = it {
+                    if let Some(x) = walk(&f.items, id) {
+                        return Some(x);
+                    }
+                }
+            }
+            None
+        }
+        walk(&self.items, id)
+    }
+
+    pub fn find_mut(&mut self, id: Uuid) -> Option<&mut Item> {
+        fn walk(items: &mut [Item], id: Uuid) -> Option<&mut Item> {
+            for it in items {
+                if it.id() == id {
+                    return Some(it);
+                }
+                if let Item::Folder(f) = it {
+                    if let Some(x) = walk(&mut f.items, id) {
+                        return Some(x);
+                    }
+                }
+            }
+            None
+        }
+        walk(&mut self.items, id)
+    }
+
+    /// Lista de hijos de una carpeta (o de la raíz si `parent` es `None`).
+    pub fn children_mut(&mut self, parent: Option<Uuid>) -> Option<&mut Vec<Item>> {
+        match parent {
+            None => Some(&mut self.items),
+            Some(pid) => match self.find_mut(pid) {
+                Some(Item::Folder(f)) => Some(&mut f.items),
+                _ => None,
+            },
+        }
+    }
+
+    /// Quita un ítem del árbol y lo devuelve.
+    pub fn remove(&mut self, id: Uuid) -> Option<Item> {
+        fn walk(items: &mut Vec<Item>, id: Uuid) -> Option<Item> {
+            if let Some(pos) = items.iter().position(|i| i.id() == id) {
+                return Some(items.remove(pos));
+            }
+            for it in items.iter_mut() {
+                if let Item::Folder(f) = it {
+                    if let Some(x) = walk(&mut f.items, id) {
+                        return Some(x);
+                    }
+                }
+            }
+            None
+        }
+        walk(&mut self.items, id)
+    }
+
+    /// Autenticación que hereda un ítem de sus carpetas y de la colección
+    /// (sin contar la del propio ítem).
+    pub fn parent_auth(&self, item_id: Uuid) -> Auth {
+        fn walk<'a>(items: &'a [Item], id: Uuid, chain: &mut Vec<&'a Auth>) -> bool {
+            for it in items {
+                if it.id() == id {
+                    return true;
+                }
+                if let Item::Folder(f) = it {
+                    chain.push(&f.auth);
+                    if walk(&f.items, id, chain) {
+                        return true;
+                    }
+                    chain.pop();
+                }
+            }
+            false
+        }
+        let mut chain = vec![&self.auth];
+        if !walk(&self.items, item_id, &mut chain) {
+            return Auth::None;
+        }
+        chain
+            .into_iter()
+            .rev()
+            .find(|a| !matches!(a, Auth::Inherit))
+            .cloned()
+            .unwrap_or(Auth::None)
+    }
+
+    /// Autenticación efectiva de una petición guardada en la colección.
+    pub fn effective_auth(&self, request_id: Uuid) -> Auth {
+        match self.find(request_id) {
+            Some(Item::Request(r)) if !matches!(r.auth, Auth::Inherit) => r.auth.clone(),
+            Some(_) => self.parent_auth(request_id),
+            None => Auth::None,
+        }
+    }
+
+    /// Todas las peticiones en orden (para ejecutar la colección).
+    pub fn requests(&self) -> Vec<(String, &Request)> {
+        fn walk<'a>(items: &'a [Item], prefix: &str, out: &mut Vec<(String, &'a Request)>) {
+            for it in items {
+                match it {
+                    Item::Request(r) => out.push((format!("{prefix}{}", r.name), r)),
+                    Item::Folder(f) => walk(&f.items, &format!("{prefix}{} / ", f.name), out),
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.items, "", &mut out);
+        out
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Environment {
+    #[serde(default = "Uuid::new_v4")]
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default)]
+    pub variables: Vec<KeyValue>,
+}
+
+impl Environment {
+    pub fn new(name: impl Into<String>) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            variables: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct HistoryEntry {
+    pub id: Uuid,
+    pub at: DateTime<Utc>,
+    pub request: Request,
+    pub status: Option<u16>,
+    pub duration_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    pub timeout_secs: u64,
+    pub follow_redirects: bool,
+    pub max_redirects: usize,
+    pub verify_tls: bool,
+    pub history_limit: usize,
+    /// Proxy explícito (http://host:port). Vacío = usar el del sistema.
+    pub proxy: String,
+    /// Tamaño máximo de cuerpo que se muestra en pantalla (MB).
+    pub max_display_mb: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            timeout_secs: 30,
+            follow_redirects: true,
+            max_redirects: 10,
+            verify_tls: true,
+            history_limit: 200,
+            proxy: String::new(),
+            max_display_mb: 5,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
+#[serde(default)]
+pub struct Workspace {
+    pub collections: Vec<Collection>,
+    pub environments: Vec<Environment>,
+    pub active_environment: Option<Uuid>,
+    pub globals: Vec<KeyValue>,
+    pub history: VecDeque<HistoryEntry>,
+    pub settings: Settings,
+}
+
+impl Workspace {
+    pub fn active_env(&self) -> Option<&Environment> {
+        let id = self.active_environment?;
+        self.environments.iter().find(|e| e.id == id)
+    }
+
+    pub fn collection(&self, id: Uuid) -> Option<&Collection> {
+        self.collections.iter().find(|c| c.id == id)
+    }
+
+    pub fn collection_mut(&mut self, id: Uuid) -> Option<&mut Collection> {
+        self.collections.iter_mut().find(|c| c.id == id)
+    }
+
+    pub fn push_history(&mut self, entry: HistoryEntry) {
+        self.history.push_front(entry);
+        let limit = self.settings.history_limit.max(1);
+        while self.history.len() > limit {
+            self.history.pop_back();
+        }
+    }
+}
+
+#[cfg(test)]
+mod kind_tests {
+    use super::*;
+
+    #[test]
+    fn realtime_requests_survive_a_save() {
+        let mut ws = Request::default();
+        ws.kind = RequestKind::WebSocket;
+        ws.ws.saved.push("hola".into());
+        let mut g = Request::default();
+        g.kind = RequestKind::Grpc;
+        g.grpc.method = "demo.v1.Saludos/Saludar".into();
+        let items = vec![Item::Request(ws), Item::Request(g)];
+        let json = serde_json::to_string(&items).unwrap();
+        let back: Vec<Item> = serde_json::from_str(&json).unwrap();
+        let kinds: Vec<_> = back
+            .iter()
+            .map(|i| match i {
+                Item::Request(r) => r.kind,
+                _ => unreachable!(),
+            })
+            .collect();
+        assert_eq!(kinds, vec![RequestKind::WebSocket, RequestKind::Grpc]);
+    }
+}
