@@ -126,7 +126,7 @@ pub async fn connect(target: &GrpcTarget) -> Result<Channel, GrpcError> {
                 .map_err(|e| err(format!("dirección inválida: {e}")))?,
         )
         .connect_timeout(target.connect_timeout)
-        .user_agent(concat!("Estafeta/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Reqster/", env!("CARGO_PKG_VERSION")))
         .map_err(|e| err(e.to_string()))?;
 
     let tls = target

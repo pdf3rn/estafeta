@@ -4,15 +4,15 @@ use std::path::{Path, PathBuf};
 
 use crate::model::Workspace;
 
-/// Carpeta de datos de la app (p. ej. ~/.local/share/estafeta en Linux).
-/// Se puede cambiar con la variable de entorno ESTAFETA_DATA_DIR.
+/// Carpeta de datos de la app (p. ej. ~/.local/share/reqster en Linux).
+/// Se puede cambiar con la variable de entorno REQSTER_DATA_DIR.
 pub fn data_dir() -> PathBuf {
-    if let Ok(d) = std::env::var("ESTAFETA_DATA_DIR") {
+    if let Ok(d) = std::env::var("REQSTER_DATA_DIR") {
         return PathBuf::from(d);
     }
-    directories::ProjectDirs::from("dev", "estafeta", "estafeta")
+    directories::ProjectDirs::from("dev", "reqster", "reqster")
         .map(|p| p.data_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".estafeta"))
+        .unwrap_or_else(|| PathBuf::from(".reqster"))
 }
 
 pub fn workspace_path() -> PathBuf {

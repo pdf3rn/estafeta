@@ -1,5 +1,5 @@
 [package]
-name = "estafeta-cli"
+name = "reqster-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,6 +8,6 @@ license.workspace = true
 anyhow = "1.0.105"
 chrono = "0.4"
 clap = { version = "4.6.10", features = ["derive"] }
-estafeta-core = { version = "0.1.0", path = "../estafeta-core" }
+reqster-core = { version = "0.1.0", path = "../reqster-core" }
 serde_json = "1.0.157"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "sync", "time"] }

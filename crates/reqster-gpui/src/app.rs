@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use estafeta_core::{
+use reqster_core::{
     ApiKeyLocation, Auth, BodyMode, Collection, Environment, FormField, FormFieldKind,
     HistoryEntry, HttpClient, Item, KeyValue, Method, RawLang, Request, RequestKind, ResponseData,
     VarScope, Workspace, curl, grpc, intercambio, script, store, ws,
@@ -18,7 +18,7 @@ use uuid::Uuid;
 
 use crate::kv::{KvEditor, KvEvent};
 
-actions!(estafeta, [SendRequest, SaveRequest, NewTab, CloseTab]);
+actions!(reqster, [SendRequest, SaveRequest, NewTab, CloseTab]);
 
 pub enum RespState {
     Ok(Box<ResponseData>),
@@ -163,7 +163,7 @@ pub enum EnvTarget {
     CollectionVars(Uuid),
 }
 
-pub struct Estafeta {
+pub struct Reqster {
     pub focus: FocusHandle,
     pub ws: Workspace,
     pub ws_path: PathBuf,
@@ -230,7 +230,7 @@ fn editor(window: &mut Window, cx: &mut App, lang: &str) -> Entity<EditorState> 
     cx.new(|cx| EditorState::new(window, cx).language(lang))
 }
 
-impl Estafeta {
+impl Reqster {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let ws_path = store::workspace_path();
         let ws = store::load(&ws_path).unwrap_or_else(|e| {
@@ -755,7 +755,7 @@ impl Estafeta {
 
     /// Scripts de la colección y de las carpetas por encima de la petición,
     /// solo si está guardada en esa colección.
-    pub fn parent_scripts(&self, req: &Request, coll: Option<Uuid>) -> Vec<(String, estafeta_core::Scripts)> {
+    pub fn parent_scripts(&self, req: &Request, coll: Option<Uuid>) -> Vec<(String, reqster_core::Scripts)> {
         coll.and_then(|c| self.ws.collection(c))
             .map(|c| c.parent_scripts(req.id))
             .unwrap_or_default()
@@ -1134,7 +1134,7 @@ impl Estafeta {
         cx: &mut Context<Self>,
     ) {
         let Some(c) = self.ws.collection(cid) else { return };
-        let jobs: Vec<(String, Request, Auth, Vec<(String, estafeta_core::Scripts)>)> = c
+        let jobs: Vec<(String, Request, Auth, Vec<(String, reqster_core::Scripts)>)> = c
             .requests()
             .into_iter()
             .map(|(name, r)| (name, r.clone(), c.effective_auth(r.id), c.parent_scripts(r.id)))

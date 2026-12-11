@@ -63,7 +63,7 @@ impl HttpClient {
             .redirect(redirect)
             .connect_timeout(Duration::from_secs(settings.timeout_secs.clamp(1, 30)))
             .tls_danger_accept_invalid_certs(!settings.verify_tls)
-            .user_agent(concat!("Estafeta/", env!("CARGO_PKG_VERSION")));
+            .user_agent(concat!("Reqster/", env!("CARGO_PKG_VERSION")));
         if settings.timeout_secs > 0 {
             b = b.timeout(Duration::from_secs(settings.timeout_secs));
         }

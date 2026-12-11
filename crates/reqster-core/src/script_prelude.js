@@ -426,7 +426,7 @@ var pm = {
     }
     __out.tests.push(t);
   },
-  sendRequest: function () { throw new Error('pm.sendRequest todavía no está disponible en Estafeta'); },
+  sendRequest: function () { throw new Error('pm.sendRequest todavía no está disponible en Reqster'); },
   execution: { skipRequest: function () { __out.skip = true; } }
 };
 pm.test.skip = function (name) { __out.tests.push({ name: String(name), passed: true, error: null, skipped: true }); };

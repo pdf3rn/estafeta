@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use estafeta_core::{grpc, ws, HistoryEntry, RequestKind};
+use reqster_core::{grpc, ws, HistoryEntry, RequestKind};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use uuid::Uuid;
@@ -18,7 +18,7 @@ enum GrpcUi {
     Error(String),
 }
 
-impl Estafeta {
+impl Reqster {
     fn tab_by_uid(&mut self, uid: Uuid) -> Option<&mut Tab> {
         self.tabs.iter_mut().find(|t| t.uid == uid)
     }

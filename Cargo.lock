@@ -1988,66 +1988,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "estafeta-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "chrono",
- "clap",
- "estafeta-core",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "estafeta-core"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "boa_engine",
- "chrono",
- "directories",
- "futures-util",
- "http",
- "hyper-util",
- "prost",
- "prost-reflect",
- "prost-types",
- "protox",
- "reqwest",
- "rustls",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "shell-words",
- "thiserror 2.0.21",
- "tokio",
- "tokio-rustls",
- "tokio-stream",
- "tokio-tungstenite",
- "tonic",
- "tonic-reflection",
- "tower",
- "url",
- "uuid",
- "webpki-roots 1.0.12",
-]
-
-[[package]]
-name = "estafeta-gpui"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "estafeta-core",
- "gpui-kit",
- "image",
- "rfd",
- "serde_json",
- "tokio",
- "uuid",
-]
-
-[[package]]
 name = "etagere"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6580,6 +6520,66 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+[[package]]
+name = "reqster-cli"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "clap",
+ "reqster-core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "reqster-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "boa_engine",
+ "chrono",
+ "directories",
+ "futures-util",
+ "http",
+ "hyper-util",
+ "prost",
+ "prost-reflect",
+ "prost-types",
+ "protox",
+ "reqwest",
+ "rustls",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "shell-words",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-stream",
+ "tokio-tungstenite",
+ "tonic",
+ "tonic-reflection",
+ "tower",
+ "url",
+ "uuid",
+ "webpki-roots 1.0.12",
+]
+
+[[package]]
+name = "reqster-gpui"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "gpui-kit",
+ "image",
+ "reqster-core",
+ "rfd",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
 
 [[package]]
 name = "reqwest"

@@ -1,6 +1,6 @@
 //! Tabla editable de pares clave/valor (params, headers, formularios, variables).
 
-use estafeta_core::KeyValue;
+use reqster_core::KeyValue;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},

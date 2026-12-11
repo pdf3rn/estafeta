@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/estafeta-core", "crates/estafeta-cli", "crates/estafeta-gpui"]
+members = ["crates/reqster-core", "crates/reqster-cli", "crates/reqster-gpui"]
 
 [workspace.package]
 version = "0.1.0"

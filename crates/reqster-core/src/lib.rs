@@ -1,4 +1,4 @@
-//! Núcleo de Estafeta: modelo, variables, cliente HTTP, importación de
+//! Núcleo de Reqster: modelo, variables, cliente HTTP, importación de
 //! colecciones JSON y cURL, WebSocket, gRPC y guardado. Lo usan tanto la app de escritorio como la CLI.
 
 pub mod curl;

@@ -1,16 +1,16 @@
 [package]
-name = "estafeta-gpui"
+name = "reqster-gpui"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "estafeta"
+name = "reqster"
 path = "src/main.rs"
 
 [dependencies]
 chrono = "0.4.46"
-estafeta-core = { version = "0.1.0", path = "../estafeta-core" }
+reqster-core = { version = "0.1.0", path = "../reqster-core" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 gpui-kit = { version = "0.13.0", features = ["tree-sitter-javascript"] }
 rfd = "0.18.0"

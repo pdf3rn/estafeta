@@ -1,6 +1,6 @@
 //! Dibujo de la interfaz con GPUI + gpui-component.
 
-use estafeta_core::{ApiKeyLocation, Auth, BodyMode, Item, Method, RawLang, Request, RequestKind};
+use reqster_core::{ApiKeyLocation, Auth, BodyMode, Item, Method, RawLang, Request, RequestKind};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _, WindowExt as _,
     kbd::Kbd,
@@ -23,12 +23,12 @@ use crate::app::*;
 use crate::palette;
 use gpui_kit::assets::IconName as Lucide;
 
-type Cx<'a> = Context<'a, Estafeta>;
+type Cx<'a> = Context<'a, Reqster>;
 
 /// Logo de la app (el mismo ícono que usa la ventana), para el encabezado.
 fn app_logo() -> std::sync::Arc<Image> {
     static LOGO: std::sync::LazyLock<std::sync::Arc<Image>> = std::sync::LazyLock::new(|| {
-        std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/icon/estafeta-56.png").to_vec()))
+        std::sync::Arc::new(Image::from_bytes(ImageFormat::Png, include_bytes!("../assets/icon/reqster-56.png").to_vec()))
     });
     LOGO.clone()
 }
@@ -39,7 +39,7 @@ pub(crate) fn seg_control(
     id: &'static str,
     items: &[(Lucide, &'static str)],
     selected: usize,
-    on_select: fn(&mut Estafeta, usize, &mut Cx),
+    on_select: fn(&mut Reqster, usize, &mut Cx),
     cx: &mut Cx,
 ) -> impl IntoElement {
     let theme = cx.theme();
@@ -80,8 +80,8 @@ pub(crate) fn itab(icon: Lucide, label: impl Into<SharedString>) -> Tab {
 /// Convierte una acción sobre la vista en un manejador de clic que sirve en
 /// menús y diálogos (donde no hay `cx.listener`).
 pub(crate) fn act(
-    view: &WeakEntity<Estafeta>,
-    f: impl Fn(&mut Estafeta, &mut Window, &mut Context<Estafeta>) + 'static,
+    view: &WeakEntity<Reqster>,
+    f: impl Fn(&mut Reqster, &mut Window, &mut Context<Reqster>) + 'static,
 ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
     let view = view.clone();
     move |_, window, cx| {
@@ -268,14 +268,14 @@ pub(crate) fn stats_row() -> Div {
     h_flex().min_h(px(28.)).gap_3().items_center()
 }
 
-impl Render for Estafeta {
+impl Render for Reqster {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let theme = cx.theme();
         let canvas = theme.sidebar;
         let fg = theme.foreground;
         v_flex()
-            .id("estafeta")
-            .key_context("Estafeta")
+            .id("reqster")
+            .key_context("Reqster")
             .track_focus(&self.focus)
             .size_full()
             .bg(canvas)
@@ -308,7 +308,7 @@ impl Render for Estafeta {
     }
 }
 
-impl Estafeta {
+impl Reqster {
     // ================= barra superior =================
 
     fn render_topbar(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
@@ -331,7 +331,7 @@ impl Estafeta {
                     .child(
                         img(app_logo()).size(px(28.)).flex_none(),
                     )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child("Estafeta")),
+                    .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child("Reqster")),
             )
             .child(div().w(px(20.)))
             .child(
@@ -831,7 +831,7 @@ impl Estafeta {
         let unresolved = self.scope(t.coll).unresolved(&t.req.url);
         let (badge, badge_color) = req_badge(&t.req);
         let grpc_method = t.req.grpc.method.clone();
-        let methods: Vec<estafeta_core::grpc::MethodInfo> = match &t.schema {
+        let methods: Vec<reqster_core::grpc::MethodInfo> = match &t.schema {
             SchemaState::Ready(s) => s.methods(),
             _ => Vec::new(),
         };
@@ -874,14 +874,14 @@ impl Estafeta {
                 Button::new("cancel")
                     .label("Cancelar")
                     .danger()
-                    .w(px(112.)).h(px(38.))
+                    .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
             } else {
                 Button::new("send")
                     .icon(Lucide::SendHorizontal)
                     .label("Enviar")
                     .primary()
-                    .w(px(112.)).h(px(38.))
+                    .min_w(px(112.)).h(px(38.)).flex_none()
                     .tooltip("Enviar (Ctrl+Enter)")
                     .on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
             }
@@ -891,14 +891,14 @@ impl Estafeta {
                     .icon(Lucide::Unplug)
                     .label(if ws_connecting { "Cancelar" } else { "Desconectar" })
                     .danger()
-                    .w(px(112.)).h(px(38.))
+                    .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.ws_disconnect(cx)))
             } else {
                 Button::new("ws-open")
                     .icon(Lucide::Plug)
                     .label("Conectar")
                     .primary()
-                    .w(px(112.)).h(px(38.))
+                    .min_w(px(112.)).h(px(38.)).flex_none()
                     .tooltip("Conectar (Ctrl+Enter)")
                     .on_click(cx.listener(|this, _, w, cx| this.ws_connect(w, cx)))
             }
@@ -907,14 +907,14 @@ impl Estafeta {
                 Button::new("cancel")
                     .label("Cancelar")
                     .danger()
-                    .w(px(112.)).h(px(38.))
+                    .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
             } else {
                 Button::new("invoke")
                     .icon(IconName::Play)
                     .label("Invocar")
                     .primary()
-                    .w(px(112.)).h(px(38.))
+                    .min_w(px(112.)).h(px(38.)).flex_none()
                     .tooltip("Invocar (Ctrl+Enter)")
                     .on_click(cx.listener(|this, _, w, cx| this.send(w, cx)))
             }
@@ -1474,7 +1474,7 @@ impl Estafeta {
     }
 }
 
-impl Estafeta {
+impl Reqster {
     /// Resultado de los scripts del último envío: pruebas, consola y
     /// variables guardadas.
     fn render_test_results(&mut self, cx: &mut Cx) -> AnyElement {
@@ -1639,7 +1639,7 @@ pub enum NameDialog {
     RenameRequest,
 }
 
-fn footer(view: &WeakEntity<Estafeta>, ok: &'static str, f: impl Fn(&mut Estafeta, &mut Window, &mut Context<Estafeta>) -> bool + 'static) -> impl IntoElement {
+fn footer(view: &WeakEntity<Reqster>, ok: &'static str, f: impl Fn(&mut Reqster, &mut Window, &mut Context<Reqster>) -> bool + 'static) -> impl IntoElement {
     let view = view.clone();
     h_flex()
         .gap_2()
@@ -1654,7 +1654,7 @@ fn footer(view: &WeakEntity<Estafeta>, ok: &'static str, f: impl Fn(&mut Estafet
         }))
 }
 
-impl Estafeta {
+impl Reqster {
     pub fn open_import_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
         self.dlg_text.update(cx, |s, cx| s.set_value("", window, cx));
         let view = cx.entity().downgrade();
@@ -1832,7 +1832,7 @@ impl Estafeta {
                 let t = this.read(cx);
                 (t.dlg_flag_a, t.dlg_flag_b)
             };
-            let data = estafeta_core::store::data_dir();
+            let data = reqster_core::store::data_dir();
             d.title("Ajustes")
                 .w(px(480.))
                 .child(
@@ -1925,7 +1925,7 @@ impl Estafeta {
                     } else {
                         match std::fs::read_to_string(&path)
                             .map_err(|e| e.to_string())
-                            .and_then(|t| estafeta_core::script::parse_iteration_data(&t))
+                            .and_then(|t| reqster_core::script::parse_iteration_data(&t))
                         {
                             Ok(r) if !r.is_empty() => r,
                             Ok(_) => {
@@ -2046,7 +2046,7 @@ impl Estafeta {
                     }))
                     .child(div().w(px(96.)).flex().child(match (r.skipped, r.grpc_code, r.status) {
                         (true, _, _) => status_pill("omitida", theme.muted_foreground),
-                        (_, Some(c), _) => status_pill(estafeta_core::grpc::code_name(c), grpc_code_color(c)),
+                        (_, Some(c), _) => status_pill(reqster_core::grpc::code_name(c), grpc_code_color(c)),
                         (_, None, Some(s)) => status_pill(s.to_string(), status_color(s)),
                         _ => status_pill("error", palette::red()),
                     }))

@@ -1,6 +1,6 @@
 //! Dibujo de los paneles de WebSocket y gRPC.
 
-use estafeta_core::ws::{WsDir, WsPayload};
+use reqster_core::ws::{WsDir, WsPayload};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -19,7 +19,7 @@ use crate::palette;
 use gpui_kit::assets::IconName as Lucide;
 use crate::ui::{itab, empty_state, error_state, field_label, grpc_code_color, human_size, kv_list, loading_state, meta_line, stats_row, status_pill};
 
-type Cx<'a> = Context<'a, Estafeta>;
+type Cx<'a> = Context<'a, Reqster>;
 
 fn tabs_shell(id: &'static str, selected: usize, labels: Vec<(Lucide, String)>, cx: &mut Cx, resp: bool) -> TabBar {
     let mut bar = TabBar::new(id).underline().small().selected_index(selected).on_click(cx.listener(
@@ -38,7 +38,7 @@ fn tabs_shell(id: &'static str, selected: usize, labels: Vec<(Lucide, String)>, 
     bar
 }
 
-impl Estafeta {
+impl Reqster {
     // ================= WebSocket: petición =================
 
     pub fn render_ws_editor(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {

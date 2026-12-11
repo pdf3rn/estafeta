@@ -1,4 +1,4 @@
-//! Estafeta: cliente de APIs de escritorio hecho con GPUI (aceleración por GPU).
+//! Reqster: cliente de APIs de escritorio hecho con GPUI (aceleración por GPU).
 
 mod app;
 mod kv;
@@ -7,7 +7,7 @@ mod realtime;
 mod ui;
 mod ui_rt;
 
-use app::{CloseTab, Estafeta, NewTab, SaveRequest, SendRequest};
+use app::{CloseTab, Reqster, NewTab, SaveRequest, SendRequest};
 use gpui_kit::*;
 
 // Íconos de Lucide que no vienen en el juego básico de gpui-kit.
@@ -18,7 +18,7 @@ gpui_kit::assets::icon_assets!(ExtraIcons, [
     BookmarkPlus, WandSparkles, Eraser
 ]);
 
-/// Íconos básicos más los que agrega Estafeta.
+/// Íconos básicos más los que agrega Reqster.
 struct AppAssets;
 
 impl AssetSource for AppAssets {
@@ -41,7 +41,7 @@ impl AssetSource for AppAssets {
 /// Ícono de la ventana (lo usan X11 y la barra de tareas; en Wayland el
 /// escritorio lo toma del archivo .desktop).
 fn window_icon() -> Option<std::sync::Arc<image::RgbaImage>> {
-    let png = include_bytes!("../assets/icon/estafeta-256.png");
+    let png = include_bytes!("../assets/icon/reqster-256.png");
     image::load_from_memory_with_format(png, image::ImageFormat::Png)
         .ok()
         .map(|i| std::sync::Arc::new(i.to_rgba8()))
@@ -69,16 +69,16 @@ fn main() {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Estafeta".into()),
+                        title: Some("Reqster".into()),
                         ..Default::default()
                     }),
-                    app_id: Some("dev.estafeta.Estafeta".into()),
+                    app_id: Some("dev.reqster.Reqster".into()),
                     icon: window_icon(),
                     ..Default::default()
                 },
                 cx,
                 |window, cx| {
-                    let view = cx.new(|cx| Estafeta::new(window, cx));
+                    let view = cx.new(|cx| Reqster::new(window, cx));
                     view.read(cx).focus.clone().focus(window, cx);
                     view
                 },

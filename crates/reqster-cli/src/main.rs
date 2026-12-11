@@ -1,17 +1,17 @@
-//! estafeta-cli: enviar peticiones HTTP, WebSocket y gRPC, y ejecutar
+//! reqster-cli: enviar peticiones HTTP, WebSocket y gRPC, y ejecutar
 //! colecciones desde la terminal.
 
 use std::process::ExitCode;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
-use estafeta_core::{
+use reqster_core::{
     curl, grpc, intercambio, script, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method,
     RawLang, Request, RequestKind, ResponseData, Settings, VarScope,
 };
 
 #[derive(Parser)]
-#[command(name = "estafeta-cli", version, about = "Cliente de APIs Estafeta (línea de comandos)")]
+#[command(name = "reqster-cli", version, about = "Cliente de APIs Reqster (línea de comandos)")]
 struct Cli {
     #[command(subcommand)]
     cmd: Cmd,
@@ -529,8 +529,8 @@ async fn run(cli: Cli) -> Result<bool> {
                 if stopped { " (se detuvo en el primer error)" } else { "" }
             );
             if let Some(p) = export_env {
-                let name = if snap.environment_name.is_empty() { "Estafeta".to_string() } else { snap.environment_name.clone() };
-                let mut e = estafeta_core::Environment::new(name);
+                let name = if snap.environment_name.is_empty() { "Reqster".to_string() } else { snap.environment_name.clone() };
+                let mut e = reqster_core::Environment::new(name);
                 e.variables = snap.environment.clone().unwrap_or_default();
                 std::fs::write(&p, intercambio::export_environment(&e)).with_context(|| format!("no se pudo escribir {p}"))?;
                 eprintln!("Entorno guardado en {p}");

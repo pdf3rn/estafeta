@@ -1,4 +1,4 @@
-//! Colores propios de Estafeta.
+//! Colores propios de Reqster.
 //!
 //! Los métodos, estados y tipos de petición tienen un tono fijo, pero el brillo
 //! cambia con el tema: sobre fondo oscuro se usan tonos claros y sobre fondo
@@ -45,7 +45,7 @@ pub fn violet() -> Hsla {
     pick(0xa78bfa, 0x6d28d9)
 }
 
-/// Color de acento de Estafeta: botón principal, foco, selección y pestaña activa.
+/// Color de acento de Reqster: botón principal, foco, selección y pestaña activa.
 pub fn accent() -> Hsla {
     pick(0x6366f1, 0x4f46e5)
 }
@@ -64,7 +64,7 @@ pub fn load_fonts(cx: &mut App) {
     }
 }
 
-/// Cambia al tema pedido y le aplica la paleta de Estafeta encima.
+/// Cambia al tema pedido y le aplica la paleta de Reqster encima.
 pub fn set_mode(dark: bool, window: Option<&mut Window>, cx: &mut App) {
     DARK.store(dark, Ordering::Relaxed);
     let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };

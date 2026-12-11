@@ -1,6 +1,6 @@
-<img src="crates/estafeta-gpui/assets/icon/estafeta-128.png" width="96" alt="Ícono de Estafeta">
+<img src="crates/reqster-gpui/assets/icon/reqster-128.png" width="96" alt="Ícono de Reqster">
 
-# Estafeta
+# Reqster
 
 Cliente de APIs de escritorio hecho en Rust.
 La interfaz usa **GPUI** (el framework con aceleración por GPU del editor Zed)
@@ -92,7 +92,9 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Ícono propio en la ventana y el menú de aplicaciones, e íconos en pestañas,
   botones y menús.
 
-**Terminal** (`estafeta-cli`): mismas funciones de envío para scripts y CI.
+![Ejecutar una colección](docs/captura-ejecutar-coleccion.png)
+
+**Terminal** (`reqster-cli`): mismas funciones de envío para scripts y CI.
 
 ## Cómo compilar
 
@@ -113,8 +115,8 @@ cargo build --release
 
 Los binarios quedan en `target/release/`:
 
-- `estafeta`: la aplicación de escritorio.
-- `estafeta-cli`: la herramienta de terminal.
+- `reqster`: la aplicación de escritorio.
+- `reqster-cli`: la herramienta de terminal.
 
 ### Instalar en Linux con ícono y acceso en el menú
 
@@ -124,18 +126,18 @@ cargo build --release
 ```
 
 Copia el binario a `~/.local/bin`, el ícono a `~/.local/share/icons` y el
-archivo `.desktop` a `~/.local/share/applications`, así Estafeta aparece en el
+archivo `.desktop` a `~/.local/share/applications`, así Reqster aparece en el
 menú de aplicaciones y en la barra de tareas con su ícono. No pide permisos de
 administrador. La ventana también trae el ícono adentro, así que en X11 se ve
 aunque no lo instales.
 
-Los íconos están en `crates/estafeta-gpui/assets/icon/`: el original en SVG,
+Los íconos están en `crates/reqster-gpui/assets/icon/`: el original en SVG,
 PNG de 16 a 512 px y un `.ico` para Windows.
 
 ## Uso de la aplicación
 
 ```bash
-./target/release/estafeta
+./target/release/reqster
 ```
 
 Atajos: Ctrl+Enter envía, Ctrl+S guarda, Ctrl+T abre pestaña, Ctrl+W la
@@ -144,59 +146,59 @@ cierra (Cmd en macOS).
 Los datos (colecciones, entornos, historial, ajustes) se guardan en un solo
 archivo `workspace.json`:
 
-- Linux: `~/.local/share/estafeta/`
-- macOS: `~/Library/Application Support/dev.estafeta.estafeta/`
-- Windows: `%APPDATA%\estafeta\estafeta\data\`
+- Linux: `~/.local/share/reqster/`
+- macOS: `~/Library/Application Support/dev.reqster.reqster/`
+- Windows: `%APPDATA%\reqster\reqster\data\`
 
-La variable `ESTAFETA_DATA_DIR` permite usar otra carpeta.
+La variable `REQSTER_DATA_DIR` permite usar otra carpeta.
 
 ## Uso de la terminal
 
 ```bash
 # Petición simple
-estafeta-cli send https://api.ejemplo.com/usuarios -i
+reqster-cli send https://api.ejemplo.com/usuarios -i
 
 # POST con encabezado, cuerpo y variables de un entorno en JSON
-estafeta-cli send '{{base}}/usuarios' -X POST \
+reqster-cli send '{{base}}/usuarios' -X POST \
   -H 'Content-Type: application/json' -d '{"nombre":"Ana"}' \
   -e entorno.json --var base=https://api.ejemplo.com
 
 # Ejecutar un comando cURL tal cual
-estafeta-cli curl "curl -u ana:secreto https://api.ejemplo.com/me" -i
+reqster-cli curl "curl -u ana:secreto https://api.ejemplo.com/me" -i
 
 # Ejecutar una colección (archivo JSON o nombre de una guardada).
 # -e acepta un archivo de entorno o el nombre de uno guardado en la app.
-estafeta-cli run coleccion.json -e entorno.json --bail
-estafeta-cli run "API de prueba" -e Local
+reqster-cli run coleccion.json -e entorno.json --bail
+reqster-cli run "API de prueba" -e Local
 
 # Tres vueltas con datos de un CSV, guardando cómo quedó el entorno
-estafeta-cli run coleccion.json -e entorno.json -d datos.csv \
+reqster-cli run coleccion.json -e entorno.json -d datos.csv \
   --export-environment entorno-final.json
-estafeta-cli run coleccion.json -n 3 -q
+reqster-cli run coleccion.json -n 3 -q
 
 # Una petición con scripts propios
-estafeta-cli send https://api.ejemplo.com/me \
+reqster-cli send https://api.ejemplo.com/me \
   --pre-script antes.js --test-script pruebas.js
 
 # WebSocket: mandar mensajes y esperar 2 segundos las respuestas
-estafeta-cli ws wss://eco.ejemplo.com/chat -H 'Authorization: Bearer xyz' \
+reqster-cli ws wss://eco.ejemplo.com/chat -H 'Authorization: Bearer xyz' \
   -m 'hola' -m '{"tipo":"ping"}' -w 2
 
 # WebSocket interactivo: cada línea que escribas se envía
-estafeta-cli ws ws://localhost:8080/chat -i
+reqster-cli ws ws://localhost:8080/chat -i
 
 # gRPC: listar métodos por reflexión, ver un ejemplo de mensaje y llamar
-estafeta-cli grpc localhost:50051
-estafeta-cli grpc localhost:50051 demo.v1.Saludos/Saludar --describe
-estafeta-cli grpc grpcs://api.ejemplo.com demo.v1.Saludos/Saludar \
+reqster-cli grpc localhost:50051
+reqster-cli grpc localhost:50051 demo.v1.Saludos/Saludar --describe
+reqster-cli grpc grpcs://api.ejemplo.com demo.v1.Saludos/Saludar \
   -d '{"nombre":"Ana"}' -H 'authorization: Bearer xyz'
 
 # gRPC sin reflexión, con los .proto
-estafeta-cli grpc localhost:50052 demo.v1.Saludos/Sumar \
+reqster-cli grpc localhost:50052 demo.v1.Saludos/Sumar \
   --proto demo.proto -I protos/ -d '[{"valor":10},{"valor":32}]'
 
 # Cualquier comando a través de un proxy
-estafeta-cli --proxy http://proxy.local:3128 grpc servidor:50051
+reqster-cli --proxy http://proxy.local:3128 grpc servidor:50051
 ```
 
 Sale con código 0 si todo respondió bien, 1 si hubo un estado 4xx o 5xx (o
@@ -207,13 +209,13 @@ un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de 
 
 ```
 crates/
-  estafeta-core   modelo, variables, cliente HTTP, WebSocket, gRPC, importar y exportar, cURL, guardado
-  estafeta-gpui   aplicación de escritorio (GPUI)
-  estafeta-cli    herramienta de terminal
+  reqster-core   modelo, variables, cliente HTTP, WebSocket, gRPC, importar y exportar, cURL, guardado
+  reqster-gpui   aplicación de escritorio (GPUI)
+  reqster-cli    herramienta de terminal
 packaging/linux   archivo .desktop e instalador con el ícono
 ```
 
-`cargo test -p estafeta-core` corre las pruebas del núcleo.
+`cargo test -p reqster-core` corre las pruebas del núcleo.
 
 ## Tipografía e íconos
 
@@ -221,9 +223,9 @@ Los íconos de la interfaz son de [Lucide](https://lucide.dev) (licencia ISC).
 El ícono de la app usa la flecha de envío de Lucide sobre un fondo propio.
 
 La app trae adentro la tipografía Inter (archivos en
-`crates/estafeta-gpui/assets/fonts`), así se ve igual en cualquier sistema.
+`crates/reqster-gpui/assets/fonts`), así se ve igual en cualquier sistema.
 Inter se distribuye con la licencia SIL Open Font License 1.1, incluida en
-`crates/estafeta-gpui/assets/fonts/OFL.txt`.
+`crates/reqster-gpui/assets/fonts/OFL.txt`.
 
 ## Pendiente
 
