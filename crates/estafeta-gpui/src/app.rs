@@ -7,7 +7,7 @@ use std::sync::Arc;
 use estafeta_core::{
     ApiKeyLocation, Auth, BodyMode, Collection, Environment, FormField, FormFieldKind,
     HistoryEntry, HttpClient, Item, KeyValue, Method, RawLang, Request, RequestKind, ResponseData,
-    VarScope, Workspace, curl, grpc, postman, store, ws,
+    VarScope, Workspace, curl, grpc, postman, script, store, ws,
 };
 use gpui_kit::component::{
     WindowExt as _,
@@ -68,6 +68,8 @@ pub struct Tab {
     pub sending: bool,
     pub job: Option<tokio::task::AbortHandle>,
     pub response: Option<RespState>,
+    /// Scripts y pruebas del último envío (sin el cuerpo de la respuesta).
+    pub exchange: Option<Box<script::Exchange>>,
     // WebSocket
     pub ws_tx: Option<tokio::sync::mpsc::UnboundedSender<ws::WsCommand>>,
     pub ws_info: WsInfo,
@@ -89,6 +91,7 @@ impl Tab {
             sending: false,
             job: None,
             response: None,
+            exchange: None,
             ws_tx: None,
             ws_info: WsInfo::Idle,
             ws_log: Vec::new(),
@@ -123,20 +126,30 @@ pub struct RunRow {
     pub skipped: bool,
     pub ms: f64,
     pub error: Option<String>,
+    /// Vuelta (desde 0) cuando se recorre varias veces.
+    pub iteration: usize,
+    pub passed: usize,
+    pub failed: usize,
+    /// Pruebas que fallaron, con su mensaje.
+    pub failures: Vec<String>,
+    /// Cambios de variables que dejaron los scripts, para guardarlos.
+    pub changes: Vec<script::VarChange>,
 }
 
 impl RunRow {
     pub fn ok(&self) -> bool {
-        match self.kind {
-            RequestKind::Grpc => self.grpc_code == Some(0),
-            _ => matches!(self.status, Some(s) if s < 400),
-        }
+        self.failed == 0
+            && match self.kind {
+                RequestKind::Grpc => self.grpc_code == Some(0),
+                _ => matches!(self.status, Some(s) if s < 400),
+            }
     }
 }
 
 pub struct Runner {
     pub collection: String,
     pub total: usize,
+    pub rounds: usize,
     pub rows: Vec<RunRow>,
     pub done: bool,
 }
@@ -184,6 +197,10 @@ pub struct Estafeta {
     pub grpc_msg: Entity<EditorState>,
     pub grpc_protos: Entity<TextareaState>,
     pub grpc_imports: Entity<TextareaState>,
+    pub pre_script: Entity<EditorState>,
+    pub test_script: Entity<EditorState>,
+    /// 0 = script previo, 1 = pruebas.
+    pub script_section: usize,
 
     // Entradas de los diálogos
     pub dlg_name: Entity<InputState>,
@@ -194,6 +211,10 @@ pub struct Estafeta {
     pub dlg_env: EnvTarget,
     pub dlg_flag_a: bool,
     pub dlg_flag_b: bool,
+    pub dlg_pre: Entity<EditorState>,
+    pub dlg_test: Entity<EditorState>,
+    pub dlg_rounds: Entity<InputState>,
+    pub dlg_data: Entity<InputState>,
 
     pub runner: Option<Runner>,
     _subs: Vec<Subscription>,
@@ -246,6 +267,12 @@ impl Estafeta {
         let resp_body = editor(window, cx, "json");
         let ws_msg = editor(window, cx, "json");
         let grpc_msg = editor(window, cx, "json");
+        let pre_script = editor(window, cx, "javascript");
+        let test_script = editor(window, cx, "javascript");
+        let dlg_pre = editor(window, cx, "javascript");
+        let dlg_test = editor(window, cx, "javascript");
+        let dlg_rounds = input(window, cx, "1");
+        let dlg_data = input(window, cx, "Archivo CSV o JSON (opcional)");
         let grpc_protos = cx.new(|cx| {
             TextareaState::new(window, cx).rows(3).placeholder("/ruta/al/servicio.proto (uno por línea)")
         });
@@ -361,6 +388,8 @@ impl Estafeta {
         subs.push(editor_sub(cx, &gql_vars, |r, v| r.body.graphql_variables = v));
         subs.push(editor_sub(cx, &ws_msg, |r, v| r.ws.message = v));
         subs.push(editor_sub(cx, &grpc_msg, |r, v| r.grpc.message = v));
+        subs.push(editor_sub(cx, &pre_script, |r, v| r.scripts.pre_request = v));
+        subs.push(editor_sub(cx, &test_script, |r, v| r.scripts.tests = v));
         let lines_sub = |cx: &mut Context<Self>,
                          e: &Entity<TextareaState>,
                          f: fn(&mut Request, Vec<String>)| {
@@ -413,6 +442,9 @@ impl Estafeta {
             grpc_msg,
             grpc_protos,
             grpc_imports,
+            pre_script,
+            test_script,
+            script_section: 1,
             dlg_name,
             dlg_name2,
             dlg_text,
@@ -421,6 +453,10 @@ impl Estafeta {
             dlg_env: EnvTarget::New,
             dlg_flag_a: false,
             dlg_flag_b: false,
+            dlg_pre,
+            dlg_test,
+            dlg_rounds,
+            dlg_data,
             runner: None,
             _subs: subs,
         };
@@ -455,6 +491,10 @@ impl Estafeta {
         self.grpc_msg.update(cx, |s, cx| s.set_value(req.grpc.message.clone(), window, cx));
         self.grpc_protos.update(cx, |s, cx| s.set_value(req.grpc.proto_files.join("\n"), window, cx));
         self.grpc_imports.update(cx, |s, cx| s.set_value(req.grpc.import_paths.join("\n"), window, cx));
+        self.pre_script.update(cx, |s, cx| s.set_value(req.scripts.pre_request.clone(), window, cx));
+        self.test_script.update(cx, |s, cx| s.set_value(req.scripts.tests.clone(), window, cx));
+        // Mostrar primero el script que tenga algo (las pruebas si están los dos o ninguno).
+        self.script_section = if !req.scripts.pre_request.trim().is_empty() && req.scripts.tests.trim().is_empty() { 0 } else { 1 };
         self.show_response(window, cx);
         cx.notify();
     }
@@ -666,33 +706,104 @@ impl Estafeta {
             (t.req.clone(), t.coll, t.uid)
         };
         let auth = self.effective_auth(&req, coll);
-        let scope = self.scope(coll);
+        let parents = self.parent_scripts(&req, coll);
+        let mut vars = script::VarSnapshot::from_workspace(&self.ws, coll);
         let client = self.client.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         let req2 = req.clone();
         let handle = self.rt.spawn(async move {
-            let r = client.send(&req2, Some(&auth), &scope).await;
-            let _ = tx.send(r);
+            let ex = script::execute(&client, &req2, &auth, &parents, &mut vars, 0).await;
+            let _ = tx.send(ex);
         });
         let t = self.tab_mut();
         t.job = Some(handle.abort_handle());
         t.sending = true;
         t.response = None;
+        t.exchange = None;
         self.show_response(window, cx);
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
             let res = rx.await;
             let _ = this.update_in(cx, |this, window, cx| {
-                let outcome = match res {
-                    Ok(Ok(r)) => RespState::Ok(Box::new(r)),
-                    Ok(Err(e)) => RespState::Err(e.to_string()),
-                    Err(_) => RespState::Cancelled,
+                let (outcome, ex) = match res {
+                    Ok(mut ex) => {
+                        let resp = std::mem::replace(&mut ex.response, Err(String::new()));
+                        let outcome = match resp {
+                            Ok(r) => RespState::Ok(Box::new(r)),
+                            Err(e) => {
+                                ex.response = Err(e.clone());
+                                RespState::Err(e)
+                            }
+                        };
+                        (outcome, Some(Box::new(ex)))
+                    }
+                    Err(_) => (RespState::Cancelled, None),
                 };
+                if let Some(ex) = &ex {
+                    this.save_script_changes(coll, &ex.changes);
+                }
                 this.finish(uid, req, outcome, window, cx);
+                if let Some(t) = this.tabs.iter_mut().find(|t| t.uid == uid) {
+                    t.exchange = ex;
+                }
+                cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Scripts de la colección y de las carpetas por encima de la petición,
+    /// solo si está guardada en esa colección.
+    pub fn parent_scripts(&self, req: &Request, coll: Option<Uuid>) -> Vec<(String, estafeta_core::Scripts)> {
+        coll.and_then(|c| self.ws.collection(c))
+            .map(|c| c.parent_scripts(req.id))
+            .unwrap_or_default()
+    }
+
+    /// Guarda las variables que cambiaron los scripts (entorno, colección y globales).
+    pub fn save_script_changes(&mut self, coll: Option<Uuid>, changes: &[script::VarChange]) {
+        if !changes.is_empty() && script::apply_to_workspace(&mut self.ws, coll, changes) > 0 {
+            self.persist();
+        }
+    }
+
+    pub fn set_script_section(&mut self, ix: usize, cx: &mut Context<Self>) {
+        self.script_section = ix;
+        cx.notify();
+    }
+
+    /// Agrega un fragmento de código al final del script que se está viendo.
+    pub fn insert_snippet(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let ed = if self.script_section == 0 { self.pre_script.clone() } else { self.test_script.clone() };
+        let cur = ed.read(cx).value().to_string();
+        let next = if cur.trim().is_empty() {
+            code.to_string()
+        } else {
+            format!("{}\n\n{code}", cur.trim_end())
+        };
+        ed.update(cx, |s, cx| s.set_value(next.clone(), window, cx));
+        let pre = self.script_section == 0;
+        let tab = self.tab_mut();
+        if pre {
+            tab.req.scripts.pre_request = next;
+        } else {
+            tab.req.scripts.tests = next;
+        }
+        tab.dirty = true;
+        cx.notify();
+    }
+
+    /// Guarda los scripts de una colección (los del diálogo).
+    pub fn save_collection_scripts(&mut self, cid: Uuid, cx: &mut Context<Self>) {
+        let pre = self.dlg_pre.read(cx).value().to_string();
+        let tests = self.dlg_test.read(cx).value().to_string();
+        if let Some(c) = self.ws.collection_mut(cid) {
+            c.scripts.pre_request = pre;
+            c.scripts.tests = tests;
+            self.persist();
+        }
+        cx.notify();
     }
 
     fn finish(&mut self, uid: Uuid, req: Request, outcome: RespState, window: &mut Window, cx: &mut Context<Self>) {
@@ -1012,48 +1123,102 @@ impl Estafeta {
 
     // ---------- ejecutar colección ----------
 
-    pub fn run_collection(&mut self, cid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    /// Ejecuta la colección `rounds` veces, o una vez por fila de `data`.
+    /// Los scripts encadenan variables entre peticiones y vueltas.
+    pub fn run_collection(
+        &mut self,
+        cid: Uuid,
+        rounds: usize,
+        data: Vec<Vec<(String, String)>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(c) = self.ws.collection(cid) else { return };
-        let jobs: Vec<(String, Request, Auth)> = c
+        let jobs: Vec<(String, Request, Auth, Vec<(String, estafeta_core::Scripts)>)> = c
             .requests()
             .into_iter()
-            .map(|(name, r)| (name, r.clone(), c.effective_auth(r.id)))
+            .map(|(name, r)| (name, r.clone(), c.effective_auth(r.id), c.parent_scripts(r.id)))
             .collect();
+        let rounds = if data.is_empty() { rounds.max(1) } else { data.len() };
         self.runner = Some(Runner {
             collection: c.name.clone(),
-            total: jobs.len(),
+            total: jobs.len() * rounds,
+            rounds,
             rows: Vec::new(),
             done: jobs.is_empty(),
         });
-        let scope = self.scope(Some(cid));
+        let mut vars = script::VarSnapshot::from_workspace(&self.ws, Some(cid));
         let client = self.client.clone();
         let settings = self.ws.settings.clone();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RunRow>();
         self.rt.spawn(async move {
-            for (name, req, auth) in jobs {
-                let method = req.method;
-                let kind = req.kind;
-                let base = RunRow { name, method, kind, status: None, grpc_code: None, skipped: false, ms: 0.0, error: None };
-                let row = match kind {
-                    RequestKind::WebSocket => RunRow { skipped: true, ..base },
-                    RequestKind::Grpc => match grpc::invoke(&req, Some(&auth), &scope, &settings, None).await {
-                        Ok(r) => RunRow {
-                            grpc_code: Some(r.status.code),
-                            ms: r.status.ms,
-                            error: (!r.status.ok()).then(|| {
-                                format!("{} {}", r.status.name(), r.status.message).trim().to_string()
-                            }),
-                            ..base
-                        },
-                        Err(e) => RunRow { error: Some(e.to_string()), ..base },
-                    },
-                    RequestKind::Http => match client.send(&req, Some(&auth), &scope).await {
-                        Ok(r) => RunRow { status: Some(r.status), ms: r.total_ms, ..base },
-                        Err(e) => RunRow { error: Some(e.to_string()), ..base },
-                    },
-                };
-                if tx.send(row).is_err() {
-                    break;
+            for i in 0..rounds {
+                vars.data = data.get(i).cloned().unwrap_or_default();
+                vars.locals.clear();
+                for (name, req, auth, parents) in &jobs {
+                    let method = req.method;
+                    let kind = req.kind;
+                    let base = RunRow {
+                        name: name.clone(),
+                        method,
+                        kind,
+                        status: None,
+                        grpc_code: None,
+                        skipped: false,
+                        ms: 0.0,
+                        error: None,
+                        iteration: i,
+                        passed: 0,
+                        failed: 0,
+                        failures: Vec::new(),
+                        changes: Vec::new(),
+                    };
+                    let row = match kind {
+                        RequestKind::WebSocket => RunRow { skipped: true, ..base },
+                        RequestKind::Grpc => {
+                            let scope = vars.scope();
+                            match grpc::invoke(req, Some(auth), &scope, &settings, None).await {
+                                Ok(r) => RunRow {
+                                    grpc_code: Some(r.status.code),
+                                    ms: r.status.ms,
+                                    error: (!r.status.ok()).then(|| {
+                                        format!("{} {}", r.status.name(), r.status.message).trim().to_string()
+                                    }),
+                                    ..base
+                                },
+                                Err(e) => RunRow { error: Some(e.to_string()), ..base },
+                            }
+                        }
+                        RequestKind::Http => {
+                            let ex = script::execute(&client, req, auth, parents, &mut vars, i).await;
+                            let mut failures: Vec<String> = ex
+                                .test_results()
+                                .filter(|t| !t.passed)
+                                .map(|t| format!("{}: {}", t.name, t.error.as_deref().unwrap_or("")))
+                                .collect();
+                            failures.extend(ex.script_errors().map(|(src, e)| format!("error en el script de la {src}: {e}")));
+                            let mut row = RunRow {
+                                passed: ex.passed(),
+                                failed: ex.failed(),
+                                failures,
+                                changes: ex.changes.clone(),
+                                skipped: ex.skipped,
+                                ..base
+                            };
+                            match &ex.response {
+                                Ok(r) => {
+                                    row.status = Some(r.status);
+                                    row.ms = r.total_ms;
+                                }
+                                Err(e) if !ex.skipped => row.error = Some(e.clone()),
+                                Err(_) => {}
+                            }
+                            row
+                        }
+                    };
+                    if tx.send(row).is_err() {
+                        return;
+                    }
                 }
             }
         });
@@ -1061,6 +1226,7 @@ impl Estafeta {
             while let Some(row) = rx.recv().await {
                 let ok = this
                     .update(cx, |this, cx| {
+                        this.save_script_changes(Some(cid), &row.changes);
                         if let Some(r) = &mut this.runner {
                             r.rows.push(row);
                         }

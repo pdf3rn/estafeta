@@ -11,7 +11,7 @@ use app::{CloseTab, Estafeta, NewTab, SaveRequest, SendRequest};
 use gpui_kit::*;
 
 // Íconos de Lucide que no vienen en el juego básico de gpui-kit.
-gpui_kit::assets::icon_assets!(ExtraIcons, [SendHorizontal, Import, FolderPlus, Earth]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [SendHorizontal, Import, FolderPlus, Earth, FlaskConical, Variable, CodeXml]);
 
 /// Íconos básicos más los que agrega Estafeta.
 struct AppAssets;

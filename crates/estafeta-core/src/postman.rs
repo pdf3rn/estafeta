@@ -70,6 +70,41 @@ pub fn environment_from_value(v: &Value) -> Environment {
     }
 }
 
+/// Lee los scripts de `event` (prerequest y test). `exec` puede venir como
+/// texto o como lista de líneas.
+fn scripts(v: Option<&Value>) -> Scripts {
+    let mut out = Scripts::default();
+    for ev in v.and_then(|x| x.as_array()).into_iter().flatten() {
+        if ev.get("disabled").and_then(|d| d.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let exec = ev.get("script").and_then(|s| s.get("exec"));
+        let code = match exec {
+            Some(Value::Array(lines)) => lines.iter().map(|l| s(Some(l))).collect::<Vec<_>>().join("\n"),
+            other => s(other),
+        };
+        match s(ev.get("listen")).as_str() {
+            "prerequest" => out.pre_request = code,
+            "test" => out.tests = code,
+            _ => {}
+        }
+    }
+    out
+}
+
+fn events_json(sc: &Scripts) -> Option<Value> {
+    let mut evs = Vec::new();
+    for (listen, code) in [("prerequest", &sc.pre_request), ("test", &sc.tests)] {
+        if !code.trim().is_empty() {
+            evs.push(json!({
+                "listen": listen,
+                "script": {"type": "text/javascript", "exec": code.lines().collect::<Vec<_>>()},
+            }));
+        }
+    }
+    (!evs.is_empty()).then(|| Value::Array(evs))
+}
+
 pub fn collection_from_value(v: &Value) -> Collection {
     let info = v.get("info");
     Collection {
@@ -79,6 +114,7 @@ pub fn collection_from_value(v: &Value) -> Collection {
         items: items(v.get("item")),
         variables: kv_list(v.get("variable")),
         auth: auth(v.get("auth")).unwrap_or(Auth::None),
+        scripts: scripts(v.get("event")),
     }
 }
 
@@ -97,12 +133,14 @@ fn item(v: &Value) -> Option<Item> {
             description: description(v.get("description")),
             items: items(v.get("item")),
             auth: auth(v.get("auth")).unwrap_or(Auth::Inherit),
+            scripts: scripts(v.get("event")),
         }));
     }
     let r = v.get("request")?;
     let mut req = Request {
         name,
         auth: Auth::Inherit,
+        scripts: scripts(v.get("event")),
         ..Default::default()
     };
     match r {
@@ -364,6 +402,9 @@ fn item_json(it: &Item) -> Value {
             if let Some(a) = auth_json(&f.auth) {
                 o["auth"] = a;
             }
+            if let Some(e) = events_json(&f.scripts) {
+                o["event"] = e;
+            }
             o
         }
         Item::Request(r) => {
@@ -396,7 +437,11 @@ fn item_json(it: &Item) -> Value {
             if !r.description.is_empty() {
                 req["description"] = json!(r.description);
             }
-            json!({"name": r.name, "request": req, "response": []})
+            let mut o = json!({"name": r.name, "request": req, "response": []});
+            if let Some(e) = events_json(&r.scripts) {
+                o["event"] = e;
+            }
+            o
         }
     }
 }
@@ -419,6 +464,9 @@ pub fn export_collection(c: &Collection) -> String {
     }
     if let Some(a) = auth_json(&c.auth) {
         v["auth"] = a;
+    }
+    if let Some(e) = events_json(&c.scripts) {
+        v["event"] = e;
     }
     serde_json::to_string_pretty(&v).expect("json")
 }
@@ -490,6 +538,32 @@ mod tests {
         };
         assert_eq!(e.name, "Dev");
         assert_eq!(e.variables[0].value, "abc");
+    }
+}
+
+#[cfg(test)]
+mod script_tests {
+    use super::*;
+
+    #[test]
+    fn scripts_roundtrip() {
+        let src = r#"{
+          "info": {"name": "S", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+          "event": [{"listen": "prerequest", "script": {"exec": ["console.log('col')"]}}],
+          "item": [{"name": "F", "event": [{"listen": "test", "script": {"exec": "pm.test('f', () => {})"}}],
+            "item": [{"name": "R", "request": {"method": "GET", "url": "http://x"},
+              "event": [{"listen": "test", "script": {"exec": ["pm.test('a', () => {", "  pm.response.to.have.status(200);", "});"]}}]}]}]
+        }"#;
+        let Imported::Collection(c) = import(src).unwrap() else { panic!() };
+        let (_, r) = c.requests()[0];
+        assert_eq!(r.scripts.tests.lines().count(), 3);
+        let chain = c.parent_scripts(r.id);
+        assert_eq!(chain.len(), 2);
+        assert_eq!(chain[0].1.pre_request, "console.log('col')");
+        let out = export_collection(&c);
+        let Imported::Collection(c2) = import(&out).unwrap() else { panic!() };
+        assert_eq!(c2.requests()[0].1.scripts, r.scripts);
+        assert_eq!(c2.scripts, c.scripts);
     }
 }
 

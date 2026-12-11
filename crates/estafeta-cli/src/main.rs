@@ -6,8 +6,8 @@ use std::process::ExitCode;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use estafeta_core::{
-    curl, grpc, postman, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method, RawLang,
-    Request, RequestKind, ResponseData, Settings, VarScope,
+    curl, grpc, postman, script, store, ws, BodyMode, Collection, HttpClient, KeyValue, Method,
+    RawLang, Request, RequestKind, ResponseData, Settings, VarScope,
 };
 
 #[derive(Parser)]
@@ -50,6 +50,12 @@ enum Cmd {
         /// Mostrar también los headers de la respuesta
         #[arg(short = 'i', long)]
         include: bool,
+        /// Script previo en JavaScript (API pm de Postman)
+        #[arg(long = "pre-script", value_name = "ARCHIVO")]
+        pre_script: Option<String>,
+        /// Script de pruebas en JavaScript (API pm de Postman)
+        #[arg(long = "test-script", value_name = "ARCHIVO")]
+        test_script: Option<String>,
     },
     /// Ejecuta un comando cURL
     Curl {
@@ -118,11 +124,28 @@ enum Cmd {
         /// Detenerse en el primer error
         #[arg(long)]
         bail: bool,
+        /// Cuántas veces recorrer la colección
+        #[arg(short = 'n', long, default_value_t = 1)]
+        iterations: usize,
+        /// Datos para iterar: CSV con encabezados o arreglo JSON. Una vuelta por fila
+        #[arg(short = 'd', long = "iteration-data", value_name = "ARCHIVO")]
+        data: Option<String>,
+        /// Guardar el entorno, con lo que dejaron los scripts, en un archivo de Postman
+        #[arg(long = "export-environment", value_name = "ARCHIVO")]
+        export_env: Option<String>,
+        /// No mostrar los console.log de los scripts
+        #[arg(short = 'q', long)]
+        quiet: bool,
     },
 }
 
 fn load_env(path: &Option<String>) -> Result<Vec<KeyValue>> {
-    let Some(p) = path else { return Ok(Vec::new()) };
+    Ok(load_env_named(path)?.1)
+}
+
+/// Nombre y variables del entorno pedido.
+fn load_env_named(path: &Option<String>) -> Result<(String, Vec<KeyValue>)> {
+    let Some(p) = path else { return Ok((String::new(), Vec::new())) };
     if !std::path::Path::new(p).exists() {
         // No es un archivo: buscarlo entre los entornos guardados en la app.
         let ws = store::load(&store::workspace_path())?;
@@ -130,12 +153,12 @@ fn load_env(path: &Option<String>) -> Result<Vec<KeyValue>> {
             .environments
             .into_iter()
             .find(|e| e.name.eq_ignore_ascii_case(p))
-            .map(|e| e.variables)
+            .map(|e| (e.name, e.variables))
             .with_context(|| format!("no encontré el archivo ni un entorno guardado llamado «{p}»"));
     }
     let text = std::fs::read_to_string(p).with_context(|| format!("no se pudo leer {p}"))?;
     match postman::import(&text)? {
-        postman::Imported::Environment(e) => Ok(e.variables),
+        postman::Imported::Environment(e) => Ok((e.name, e.variables)),
         _ => bail!("{p} no es un entorno de Postman"),
     }
 }
@@ -326,7 +349,7 @@ async fn run(cli: Cli) -> Result<bool> {
     };
     let client = HttpClient::new(&settings)?;
     match cli.cmd {
-        Cmd::Send { url, method, headers, data, env, vars, include } => {
+        Cmd::Send { url, method, headers, data, env, vars, include, pre_script, test_script } => {
             let mut req = Request::new(
                 Method::parse(&method).with_context(|| format!("método desconocido: {method}"))?,
                 url,
@@ -338,10 +361,26 @@ async fn run(cli: Cli) -> Result<bool> {
                     if d.trim_start().starts_with(['{', '[']) { RawLang::Json } else { RawLang::Text };
                 req.body.raw = d;
             }
-            let scope = VarScope::new().layer(&load_env(&env)?).layer(&parse_vars(&vars));
-            let r = client.send(&req, None, &scope).await?;
-            print_response(&r, include);
-            Ok(r.status < 400)
+            if let Some(p) = pre_script {
+                req.scripts.pre_request = std::fs::read_to_string(&p).with_context(|| format!("no se pudo leer {p}"))?;
+            }
+            if let Some(p) = test_script {
+                req.scripts.tests = std::fs::read_to_string(&p).with_context(|| format!("no se pudo leer {p}"))?;
+            }
+            let mut snap = snapshot(&env, &vars, Vec::new())?;
+            let auth = req.auth.clone();
+            let ex = script::execute(&client, &req, &auth, &[], &mut snap, 0).await;
+            print_logs(&ex, 0);
+            let r = match &ex.response {
+                Ok(r) => r,
+                Err(e) => bail!("{e}"),
+            };
+            print_response(r, include);
+            if ex.has_scripts() {
+                eprintln!();
+                print_tests(&ex, 0);
+            }
+            Ok(r.status < 400 && ex.failed() == 0)
         }
         Cmd::Curl { command, include } => {
             let req = curl::from_curl(&command)?;
@@ -375,85 +414,171 @@ async fn run(cli: Cli) -> Result<bool> {
             let scope = VarScope::new().layer(&load_env(&env)?).layer(&parse_vars(&vars));
             run_grpc(req, scope, &settings, describe).await
         }
-        Cmd::Run { collection, env, vars, bail: stop } => {
+        Cmd::Run { collection, env, vars, bail: stop, iterations, data, export_env, quiet } => {
             let c = find_collection(&collection)?;
-            let scope = VarScope::new()
-                .layer(&c.variables)
-                .layer(&load_env(&env)?)
-                .layer(&parse_vars(&vars));
-            eprintln!("▶ {} ({} peticiones)\n", c.name, c.requests().len());
-            let (mut ok, mut fail) = (0, 0);
-            let mut total_ms = 0.0;
-            for (name, req) in c.requests() {
-                let auth = c.effective_auth(req.id);
-                match req.kind {
-                    RequestKind::WebSocket => {
-                        println!("- {:<7} {:<40} omitida (WebSocket)", "WS", name);
-                        continue;
-                    }
-                    RequestKind::Grpc => {
-                        match grpc::invoke(req, Some(&auth), &scope, &settings, None).await {
-                            Ok(r) => {
-                                total_ms += r.status.ms;
-                                let good = r.status.ok();
-                                if good { ok += 1 } else { fail += 1 }
-                                println!(
-                                    "{} {:<7} {:<40} {:<3} {:>7.0} ms",
-                                    if good { "✓" } else { "✗" },
-                                    "gRPC",
-                                    name,
-                                    r.status.name(),
-                                    r.status.ms
-                                );
-                                if !good && stop {
-                                    break;
-                                }
-                            }
-                            Err(e) => {
-                                fail += 1;
-                                println!("✗ {:<7} {:<40} {e}", "gRPC", name);
-                                if stop {
-                                    break;
-                                }
-                            }
-                        }
-                        continue;
-                    }
-                    RequestKind::Http => {}
+            let rows = match &data {
+                Some(p) => {
+                    let text = std::fs::read_to_string(p).with_context(|| format!("no se pudo leer {p}"))?;
+                    script::parse_iteration_data(&text).map_err(|e| anyhow::anyhow!("{p}: {e}"))?
                 }
-                match client.send(req, Some(&auth), &scope).await {
-                    Ok(r) => {
-                        total_ms += r.total_ms;
-                        let good = r.status < 400;
-                        if good {
-                            ok += 1
-                        } else {
-                            fail += 1
+                None => Vec::new(),
+            };
+            let rounds = if rows.is_empty() { iterations.max(1) } else { rows.len() };
+            let mut snap = snapshot(&env, &vars, c.variables.clone())?;
+            let requests = c.requests();
+            eprintln!(
+                "▶ {} ({} peticiones{})\n",
+                c.name,
+                requests.len(),
+                if rounds > 1 { format!(", {rounds} vueltas") } else { String::new() }
+            );
+            let (mut ok, mut fail, mut passed, mut failed) = (0, 0, 0, 0);
+            let mut total_ms = 0.0;
+            let mut stopped = false;
+            'rounds: for i in 0..rounds {
+                if rounds > 1 {
+                    println!("{}Vuelta {} de {rounds}", if i > 0 { "\n" } else { "" }, i + 1);
+                }
+                snap.data = rows.get(i).cloned().unwrap_or_default();
+                snap.locals.clear();
+                for (name, req) in &requests {
+                    let auth = c.effective_auth(req.id);
+                    match req.kind {
+                        RequestKind::WebSocket => {
+                            println!("- {:<7} {:<40} omitida (WebSocket)", "WS", name);
+                            continue;
                         }
-                        println!(
-                            "{} {:<7} {:<40} {:<3} {:>7.0} ms",
-                            if good { "✓" } else { "✗" },
-                            req.method.as_str(),
-                            name,
-                            r.status,
-                            r.total_ms
-                        );
-                        if !good && stop {
-                            break;
+                        RequestKind::Grpc => {
+                            let scope = snap.scope();
+                            let good = match grpc::invoke(req, Some(&auth), &scope, &settings, None).await {
+                                Ok(r) => {
+                                    total_ms += r.status.ms;
+                                    let good = r.status.ok();
+                                    println!(
+                                        "{} {:<7} {:<40} {:<3} {:>7.0} ms",
+                                        if good { "✓" } else { "✗" },
+                                        "gRPC",
+                                        name,
+                                        r.status.name(),
+                                        r.status.ms
+                                    );
+                                    good
+                                }
+                                Err(e) => {
+                                    println!("✗ {:<7} {:<40} {e}", "gRPC", name);
+                                    false
+                                }
+                            };
+                            if good { ok += 1 } else { fail += 1 }
+                            if !good && stop {
+                                stopped = true;
+                                break 'rounds;
+                            }
+                            continue;
                         }
+                        RequestKind::Http => {}
                     }
-                    Err(e) => {
-                        fail += 1;
-                        println!("✗ {:<7} {:<40} {e}", req.method.as_str(), name);
-                        if stop {
-                            break;
+                    let parents = c.parent_scripts(req.id);
+                    let ex = script::execute(&client, req, &auth, &parents, &mut snap, i).await;
+                    let good = match &ex.response {
+                        Ok(r) => {
+                            total_ms += r.total_ms;
+                            let good = r.status < 400 && ex.failed() == 0;
+                            println!(
+                                "{} {:<7} {:<40} {:<3} {:>7.0} ms",
+                                if good { "✓" } else { "✗" },
+                                ex.request.method.as_str(),
+                                name,
+                                r.status,
+                                r.total_ms
+                            );
+                            good
                         }
+                        Err(e) if ex.skipped => {
+                            println!("- {:<7} {:<40} {e}", req.method.as_str(), name);
+                            true
+                        }
+                        Err(e) => {
+                            println!("✗ {:<7} {:<40} {e}", req.method.as_str(), name);
+                            false
+                        }
+                    };
+                    if !quiet {
+                        print_logs(&ex, 4);
+                    }
+                    print_tests(&ex, 4);
+                    passed += ex.passed();
+                    failed += ex.failed();
+                    if ex.skipped {
+                        continue;
+                    }
+                    if good { ok += 1 } else { fail += 1 }
+                    if !good && stop {
+                        stopped = true;
+                        break 'rounds;
                     }
                 }
             }
-            println!("\n{ok} correctas, {fail} con error, {total_ms:.0} ms en total");
+            let tests = if passed + failed > 0 {
+                format!(" · {passed} pruebas bien, {failed} mal")
+            } else {
+                String::new()
+            };
+            println!(
+                "\n{ok} correctas, {fail} con error{tests} · {total_ms:.0} ms en total{}",
+                if stopped { " (se detuvo en el primer error)" } else { "" }
+            );
+            if let Some(p) = export_env {
+                let name = if snap.environment_name.is_empty() { "Estafeta".to_string() } else { snap.environment_name.clone() };
+                let mut e = estafeta_core::Environment::new(name);
+                e.variables = snap.environment.clone().unwrap_or_default();
+                std::fs::write(&p, postman::export_environment(&e)).with_context(|| format!("no se pudo escribir {p}"))?;
+                eprintln!("Entorno guardado en {p}");
+            }
             Ok(fail == 0)
         }
+    }
+}
+
+/// Variables para los scripts: el entorno pedido (o uno vacío), las de la
+/// colección y las sueltas de `--var`, que pisan a todas.
+fn snapshot(env: &Option<String>, vars: &[String], collection: Vec<KeyValue>) -> Result<script::VarSnapshot> {
+    let (name, variables) = load_env_named(env)?;
+    Ok(script::VarSnapshot {
+        collection,
+        environment: Some(variables),
+        environment_name: name,
+        locals: parse_vars(vars).into_iter().map(|k| (k.key, k.value)).collect(),
+        ..Default::default()
+    })
+}
+
+fn print_logs(ex: &script::Exchange, indent: usize) {
+    for l in ex.logs() {
+        let mark = match l.level.as_str() {
+            "warn" => "⚠ ",
+            "error" => "✗ ",
+            _ => "",
+        };
+        eprintln!("{:indent$}│ {mark}{}", "", l.text);
+    }
+    for w in &ex.warnings {
+        eprintln!("{:indent$}⚠ {w}", "");
+    }
+}
+
+fn print_tests(ex: &script::Exchange, indent: usize) {
+    for t in ex.test_results() {
+        if t.skipped {
+            println!("{:indent$}○ {} (omitida)", "", t.name);
+        } else if t.passed {
+            println!("{:indent$}✓ {}", "", t.name);
+        } else {
+            println!("{:indent$}✗ {}: {}", "", t.name, t.error.as_deref().unwrap_or(""));
+        }
+    }
+    for (src, e) in ex.script_errors() {
+        println!("{:indent$}✗ error en el script de la {src}: {e}", "");
     }
 }
 

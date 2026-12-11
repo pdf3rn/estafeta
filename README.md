@@ -48,14 +48,37 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 
 ![gRPC](docs/captura-grpc.png)
 
+**Scripts y pruebas**
+- Script "antes de enviar" y script de pruebas en cada petición, con la misma
+  API `pm` de Postman: `pm.test`, `pm.expect`, `pm.response.to.have.status`,
+  `pm.response.json()`, `pm.environment.set`, `pm.collectionVariables`,
+  `pm.globals`, `pm.variables`, `pm.request.headers.upsert`,
+  `pm.execution.skipRequest` y más. También la API vieja (`tests["..."]`,
+  `postman.setEnvironmentVariable`, `responseBody`).
+- Scripts a nivel de colección y de carpeta, que corren antes que los de la
+  petición, igual que en Postman.
+- Resultados en la pestaña **Pruebas** de la respuesta: cada prueba con su
+  error, las variables que se guardaron y la consola (`console.log`).
+- Las variables que guarda un script quedan en el entorno o la colección, así
+  se pueden encadenar peticiones (por ejemplo, un login que guarda el token).
+- Menú de fragmentos con los casos más comunes y resaltado de sintaxis para
+  JavaScript y JSON.
+- Se importan y exportan con las colecciones de Postman.
+- El motor es [Boa](https://boajs.dev), escrito en Rust, con límites para que
+  un bucle infinito no cuelgue la app.
+
+![Scripts y pruebas](docs/captura-pruebas.png)
+
 **Organización**
 - Colecciones con carpetas, variables y autorización propias.
 - Entornos y variables globales; `{{variable}}` en URL, encabezados, cuerpo
   y autorización. Variables dinámicas: `{{$guid}}`, `{{$timestamp}}`,
   `{{$isoTimestamp}}`, `{{$randomInt}}`, `{{$randomBoolean}}`.
 - Historial de envíos.
-- Ejecutar una colección entera y ver el resultado de cada petición
-  (las de gRPC se ejecutan; las de WebSocket se saltean).
+- Ejecutar una colección entera y ver el resultado de cada petición y de
+  sus pruebas, con varias vueltas y un archivo de datos CSV o JSON (una fila
+  por vuelta, disponible en `pm.iterationData` y como `{{variable}}`).
+  Las de gRPC se ejecutan; las de WebSocket se saltean.
 - Importar colecciones y entornos de Postman (v2.0 y v2.1) y comandos cURL.
 - Exportar colecciones al formato de Postman v2.1 (ese formato no tiene
   WebSocket ni gRPC, así que esas peticiones quedan afuera del archivo).
@@ -126,6 +149,15 @@ estafeta-cli curl "curl -u ana:secreto https://api.ejemplo.com/me" -i
 estafeta-cli run coleccion.postman_collection.json -e entorno.json --bail
 estafeta-cli run "API de prueba" -e Local
 
+# Tres vueltas con datos de un CSV, guardando cómo quedó el entorno
+estafeta-cli run coleccion.json -e entorno.json -d datos.csv \
+  --export-environment entorno-final.json
+estafeta-cli run coleccion.json -n 3 -q
+
+# Una petición con scripts propios
+estafeta-cli send https://api.ejemplo.com/me \
+  --pre-script antes.js --test-script pruebas.js
+
 # WebSocket: mandar mensajes y esperar 2 segundos las respuestas
 estafeta-cli ws wss://eco.ejemplo.com/chat -H 'Authorization: Bearer xyz' \
   -m 'hola' -m '{"tipo":"ping"}' -w 2
@@ -148,7 +180,7 @@ estafeta-cli --proxy http://proxy.local:3128 grpc servidor:50051
 ```
 
 Sale con código 0 si todo respondió bien, 1 si hubo un estado 4xx o 5xx (o
-un código gRPC distinto de OK) y 2 si hubo un error de red o de formato.
+un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de red o de formato.
 `-k` desactiva la verificación de certificados en todos los comandos.
 
 ## Estructura
@@ -171,8 +203,9 @@ Inter se distribuye con la licencia SIL Open Font License 1.1, incluida en
 
 ## Pendiente
 
-- Scripts de pre-request y tests (Postman usa JavaScript; se podría sumar
-  con un motor embebido como Boa o QuickJS).
+- `pm.sendRequest` y `require` de bibliotecas dentro de los scripts.
+- Editar en la app los scripts de una carpeta (se importan y corren, pero
+  por ahora solo se editan los de la colección y los de cada petición).
 - SSE (eventos del servidor) y Socket.IO.
 - Elegir certificados de cliente (TLS mutuo) para gRPC y WebSocket.
 - Mover y reordenar peticiones arrastrando en el árbol.

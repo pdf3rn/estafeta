@@ -7,6 +7,7 @@ pub mod http;
 pub mod model;
 pub mod net;
 pub mod postman;
+pub mod script;
 pub mod store;
 pub mod tls;
 pub mod urlparts;

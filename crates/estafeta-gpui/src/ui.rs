@@ -447,10 +447,8 @@ impl Estafeta {
                             .xsmall()
                             .dropdown_menu(move |menu, _, _| {
                                 menu.item(PopupMenuItem::new("Nueva petición").on_click(act(&v, move |this, w, cx| this.add_request_to(cid, w, cx))))
-                                    .item(PopupMenuItem::new("Ejecutar colección").on_click(act(&v, move |this, w, cx| {
-                                        this.run_collection(cid, w, cx);
-                                        this.open_runner_dialog(w, cx);
-                                    })))
+                                    .item(PopupMenuItem::new("Ejecutar colección…").on_click(act(&v, move |this, w, cx| this.open_run_setup_dialog(cid, w, cx))))
+                                    .item(PopupMenuItem::new("Scripts de la colección…").on_click(act(&v, move |this, w, cx| this.open_collection_scripts_dialog(cid, w, cx))))
                                     .item(PopupMenuItem::new("Variables de la colección…").on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx))))
                                     .item(PopupMenuItem::new("Renombrar…").on_click(act(&v, move |this, w, cx| this.open_name_dialog(NameDialog::Rename(cid), w, cx))))
                                     .item(PopupMenuItem::new("Exportar a Postman…").on_click(act(&v, move |this, w, cx| this.export_collection(cid, w, cx))))
@@ -1007,11 +1005,25 @@ impl Estafeta {
         let n_headers = req.headers.len();
         let count = |label: &str, n: usize| if n > 0 { format!("{label} ({n})") } else { label.to_string() };
         let body_label = if req.body.mode == BodyMode::None { "Cuerpo".to_string() } else { format!("Cuerpo · {}", req.body.mode.label()) };
+        let n_scripts = [&req.scripts.pre_request, &req.scripts.tests].iter().filter(|s| !s.trim().is_empty()).count();
         let content: AnyElement = match self.req_section {
             0 => self.params.clone().into_any_element(),
             1 => self.render_auth(cx).into_any_element(),
             2 => self.headers.clone().into_any_element(),
-            _ => self.render_body(cx).into_any_element(),
+            3 => self.render_body(cx).into_any_element(),
+            _ => self.render_scripts(cx).into_any_element(),
+        };
+        let body: AnyElement = if self.req_section == 4 {
+            div().id("req-content").flex_1().min_h_0().py_2().child(content).into_any_element()
+        } else {
+            div()
+                .id("req-content")
+                .flex_1()
+                .min_h_0()
+                .py_2()
+                .overflow_y_scrollbar()
+                .child(content)
+                .into_any_element()
         };
         v_flex()
             .size_full()
@@ -1028,17 +1040,82 @@ impl Estafeta {
                     .child(Tab::new().label(count("Params", n_params)))
                     .child(Tab::new().label("Autorización"))
                     .child(Tab::new().label(count("Encabezados", n_headers)))
-                    .child(Tab::new().label(body_label)),
+                    .child(Tab::new().label(body_label))
+                    .child(Tab::new().label(count("Scripts", n_scripts))),
+            )
+            .child(body)
+    }
+
+    /// Scripts de la petición: el previo y el de pruebas, en JavaScript.
+    fn render_scripts(&mut self, cx: &mut Cx) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let (coll, rid) = (self.tab().coll, self.tab().req.id);
+        let inherited = coll
+            .and_then(|c| self.ws.collection(c))
+            .map(|c| c.parent_scripts(rid).into_iter().map(|(n, _)| n).collect::<Vec<_>>())
+            .unwrap_or_default();
+        let section = self.script_section;
+        let view = cx.entity().downgrade();
+        let snippets: &'static [(&'static str, &'static str)] = if section == 0 { PRE_SNIPPETS } else { TEST_SNIPPETS };
+        let hint = if section == 0 {
+            "Corre antes de enviar. Puede cambiar variables, la URL y los encabezados."
+        } else {
+            "Corre con la respuesta. Usá pm.test para las pruebas y pm.environment.set para guardar valores."
+        };
+        let editor = if section == 0 { self.pre_script.clone() } else { self.test_script.clone() };
+        v_flex()
+            .size_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_3()
+                    .items_center()
+                    .child(
+                        TabBar::new("script-tabs")
+                            .segmented()
+                            .xsmall()
+                            .selected_index(section)
+                            .on_click(cx.listener(|this, ix: &usize, _, cx| this.set_script_section(*ix, cx)))
+                            .child(Tab::new().label("Antes de enviar"))
+                            .child(Tab::new().label("Pruebas")),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(hint))
+                    .child(
+                        Button::new("snippets")
+                            .icon(Icon::new(Lucide::CodeXml))
+                            .label("Fragmentos")
+                            .xsmall()
+                            .ghost()
+                            .dropdown_caret(true)
+                            .dropdown_menu(move |menu, _, _| {
+                                let mut menu = menu;
+                                for (label, code) in snippets {
+                                    let code: &'static str = code;
+                                    menu = menu.item(PopupMenuItem::new(*label).on_click(act(&view, move |this, w, cx| this.insert_snippet(code, w, cx))));
+                                }
+                                menu
+                            }),
+                    ),
             )
             .child(
                 div()
-                    .id("req-content")
                     .flex_1()
                     .min_h_0()
-                    .py_2()
-                    .overflow_y_scrollbar()
-                    .child(content),
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(theme.border)
+                    .overflow_hidden()
+                    .child(Editor::new(&editor).h(relative(1.))),
             )
+            .when(!inherited.is_empty(), |el| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(format!("Antes de estos también corren los scripts de la {}.", inherited.join(" y de la "))),
+                )
+            })
     }
 
     pub(crate) fn render_auth_panel(&mut self, cx: &mut Cx) -> impl IntoElement {
@@ -1195,6 +1272,7 @@ impl Estafeta {
     }
 
     fn render_http_response(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        let tests_view = (self.resp_section == 1).then(|| self.render_test_results(cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let shell = v_flex().size_full().border_t_1().border_color(theme.border).px_4().pt_3();
@@ -1239,8 +1317,21 @@ impl Estafeta {
         let cookies = r.cookies.clone();
         let sent = r.sent.clone();
         let final_url = r.final_url.clone();
+        let (t_pass, t_fail, has_tests) = t
+            .exchange
+            .as_ref()
+            .map(|e| (e.passed(), e.failed(), e.test_results().next().is_some() || e.script_errors().next().is_some()))
+            .unwrap_or((0, 0, false));
         let stats = stats_row()
             .child(status_pill(format!("{} {}", status, r.status_text), status_color(status)))
+            .when(has_tests, |el| {
+                let (text, color) = if t_fail == 0 {
+                    (format!("{t_pass} de {t_pass} pruebas bien"), palette::green())
+                } else {
+                    (format!("{t_fail} de {} pruebas fallaron", t_pass + t_fail), palette::red())
+                };
+                el.child(status_pill(text, color))
+            })
             .child(meta_line(
                 vec![
                     format!("{:.0} ms", r.total_ms),
@@ -1266,8 +1357,9 @@ impl Estafeta {
                 .size_full()
                 .child(Editor::new(&self.resp_body).readonly(true).h(relative(1.)))
                 .into_any_element(),
-            1 => kv_list("resp-h", headers, cx).into_any_element(),
-            2 => {
+            1 => tests_view.unwrap_or_else(|| div().into_any_element()),
+            2 => kv_list("resp-h", headers, cx).into_any_element(),
+            3 => {
                 if cookies.is_empty() {
                     div().p_2().text_color(muted).child("La respuesta no trajo cookies.").into_any_element()
                 } else {
@@ -1322,6 +1414,7 @@ impl Estafeta {
                         cx.notify();
                     }))
                     .child(Tab::new().label(if is_json { "Cuerpo · JSON" } else { "Cuerpo" }))
+                    .child(Tab::new().label(if has_tests { format!("Pruebas ({t_pass}/{})", t_pass + t_fail) } else { "Pruebas".into() }))
                     .child(Tab::new().label(format!("Encabezados ({n_headers})")))
                     .child(Tab::new().label(format!("Cookies ({n_cookies})")))
                     .child(Tab::new().label("Petición enviada")),
@@ -1329,6 +1422,148 @@ impl Estafeta {
             .child(div().id("resp-content").flex_1().min_h_0().pb_2().overflow_y_scrollbar().child(content))
     }
 }
+
+impl Estafeta {
+    /// Resultado de los scripts del último envío: pruebas, consola y
+    /// variables guardadas.
+    fn render_test_results(&mut self, cx: &mut Cx) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let Some(ex) = self.tab().exchange.as_ref().filter(|e| e.has_scripts()) else {
+            return empty_state(
+                IconName::SquareTerminal,
+                "Esta petición no tiene pruebas",
+                "Escribilas en la pestaña Scripts con pm.test, o elegí un fragmento.",
+                None,
+                cx,
+            )
+            .into_any_element();
+        };
+        let section = |title: &'static str| {
+            div()
+                .pt_3()
+                .pb_1()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(muted)
+                .child(title)
+        };
+        let mut col = v_flex().py_1();
+        let tests: Vec<_> = ex.test_results().cloned().collect();
+        let errors: Vec<(String, String)> = ex.script_errors().map(|(a, b)| (a.to_string(), b.to_string())).collect();
+        if tests.is_empty() && errors.is_empty() {
+            col = col.child(div().py_1().text_color(muted).child("Los scripts corrieron sin registrar pruebas."));
+        }
+        for t in tests {
+            let (icon, color) = if t.skipped {
+                (IconName::Minus, muted)
+            } else if t.passed {
+                (IconName::CircleCheck, palette::green())
+            } else {
+                (IconName::CircleX, palette::red())
+            };
+            col = col.child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(div().pt(px(2.)).text_color(color).child(Icon::new(icon).small()))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().child(t.name.clone()))
+                            .when_some(t.error.clone().filter(|_| !t.passed), |el, e| {
+                                el.child(div().text_xs().text_color(theme.danger).child(e))
+                            })
+                            .when(t.skipped, |el| el.child(div().text_xs().text_color(muted).child("omitida"))),
+                    ),
+            );
+        }
+        for (src, e) in errors {
+            col = col.child(
+                h_flex()
+                    .items_start()
+                    .gap_2()
+                    .py_1p5()
+                    .child(div().pt(px(2.)).text_color(theme.danger).child(Icon::new(IconName::TriangleAlert).small()))
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .child(div().child(format!("Error en el script de la {src}")))
+                            .child(div().text_xs().text_color(theme.danger).child(e)),
+                    ),
+            );
+        }
+        if !ex.changes.is_empty() || !ex.warnings.is_empty() {
+            col = col.child(section("VARIABLES GUARDADAS"));
+            let mut seen: Vec<(String, &'static str)> = Vec::new();
+            for c in ex.changes.iter().rev() {
+                let key = (c.key.clone(), c.scope.label());
+                if seen.contains(&key) {
+                    continue;
+                }
+                seen.push(key);
+                let v = match &c.value {
+                    Some(v) if v.chars().count() > 80 => format!("{}…", v.chars().take(80).collect::<String>()),
+                    Some(v) => v.clone(),
+                    None => "(borrada)".into(),
+                };
+                col = col.child(
+                    h_flex()
+                        .gap_2()
+                        .py_1()
+                        .items_center()
+                        .child(Icon::new(Lucide::Variable).small().text_color(palette::accent()))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(c.key.clone()))
+                        .child(div().text_xs().text_color(muted).child(format!("en {}", c.scope.label())))
+                        .child(div().flex_1().min_w_0().truncate().text_color(muted).child(v)),
+                );
+            }
+            for w in &ex.warnings {
+                col = col.child(div().py_1().text_xs().text_color(theme.warning).child(w.clone()));
+            }
+        }
+        let logs: Vec<_> = ex.logs().cloned().collect();
+        if !logs.is_empty() {
+            col = col.child(section("CONSOLA"));
+            let mut box_ = v_flex()
+                .p_2()
+                .gap_0p5()
+                .rounded(px(8.))
+                .bg(theme.muted.opacity(0.6))
+                .font_family("monospace")
+                .text_xs();
+            for l in logs {
+                let color = match l.level.as_str() {
+                    "warn" => theme.warning,
+                    "error" => theme.danger,
+                    _ => theme.foreground,
+                };
+                box_ = box_.child(div().text_color(color).child(l.text));
+            }
+            col = col.child(box_);
+        }
+        col.into_any_element()
+    }
+}
+
+const PRE_SNIPPETS: &[(&str, &str)] = &[
+    ("Guardar la hora actual en una variable", "pm.variables.set(\"ahora\", new Date().toISOString());"),
+    ("Agregar un encabezado", "pm.request.headers.upsert({ key: \"X-Request-Id\", value: String(Date.now()) });"),
+    ("Mostrar la URL en la consola", "console.log(pm.request.url.toString());"),
+];
+
+const TEST_SNIPPETS: &[(&str, &str)] = &[
+    ("El estado es 200", "pm.test(\"El estado es 200\", function () {\n    pm.response.to.have.status(200);\n});"),
+    ("Responde en menos de 500 ms", "pm.test(\"Responde en menos de 500 ms\", function () {\n    pm.expect(pm.response.responseTime).to.be.below(500);\n});"),
+    ("Un campo del JSON tiene un valor", "pm.test(\"El campo id es 1\", function () {\n    const datos = pm.response.json();\n    pm.expect(datos.id).to.eql(1);\n});"),
+    ("El cuerpo contiene un texto", "pm.test(\"El cuerpo contiene «ok»\", function () {\n    pm.expect(pm.response.text()).to.include(\"ok\");\n});"),
+    ("Hay un encabezado", "pm.test(\"Responde con Content-Type\", function () {\n    pm.response.to.have.header(\"Content-Type\");\n});"),
+    ("Guardar un campo en el entorno", "const datos = pm.response.json();\npm.environment.set(\"token\", datos.token);"),
+];
 
 pub(crate) fn kv_list(id: &str, rows: Vec<(String, String)>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
@@ -1597,6 +1832,115 @@ impl Estafeta {
         });
     }
 
+    /// Antes de ejecutar: cuántas vueltas y, si se quiere, un archivo de datos.
+    pub fn open_run_setup_dialog(&mut self, cid: Uuid, window: &mut Window, cx: &mut Cx) {
+        let Some(name) = self.ws.collection(cid).map(|c| c.name.clone()) else { return };
+        self.dlg_rounds.update(cx, |s, cx| s.set_value("1", window, cx));
+        self.dlg_data.update(cx, |s, cx| s.set_value("", window, cx));
+        let view = cx.entity().downgrade();
+        let (rounds, data) = (self.dlg_rounds.clone(), self.dlg_data.clone());
+        window.open_dialog(cx, move |d, _, cx| {
+            d.title(format!("Ejecutar «{name}»"))
+                .w(px(520.))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(v_flex().gap_1().child(field_label("Vueltas", cx)).child(div().w(px(120.)).child(Input::new(&rounds))))
+                        .child(
+                            v_flex()
+                                .gap_1()
+                                .child(field_label("Datos para cada vuelta", cx))
+                                .child(
+                                    h_flex()
+                                        .gap_2()
+                                        .child(div().flex_1().child(Input::new(&data)))
+                                        .child(Button::new("run-data").label("Elegir…").on_click(act(&view, |this, w, cx| this.pick_run_data(w, cx)))),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().muted_foreground)
+                                        .child("Con un archivo, se hace una vuelta por fila y cada columna queda como variable."),
+                                ),
+                        ),
+                )
+                .footer(footer(&view, "Ejecutar", move |this, w, cx| {
+                    let n = this.dlg_rounds.read(cx).value().trim().parse::<usize>().unwrap_or(1).clamp(1, 1000);
+                    let path = this.dlg_data.read(cx).value().trim().to_string();
+                    let rows = if path.is_empty() {
+                        Vec::new()
+                    } else {
+                        match std::fs::read_to_string(&path)
+                            .map_err(|e| e.to_string())
+                            .and_then(|t| estafeta_core::script::parse_iteration_data(&t))
+                        {
+                            Ok(r) if !r.is_empty() => r,
+                            Ok(_) => {
+                                w.push_notification("El archivo de datos no tiene filas.", cx);
+                                return false;
+                            }
+                            Err(e) => {
+                                w.push_notification(format!("No se pudo leer el archivo de datos: {e}"), cx);
+                                return false;
+                            }
+                        }
+                    };
+                    this.run_collection(cid, n, rows, w, cx);
+                    w.close_dialog(cx);
+                    this.open_runner_dialog(w, cx);
+                    false
+                }))
+        });
+    }
+
+    pub fn pick_run_data(&mut self, window: &mut Window, cx: &mut Cx) {
+        if let Some(path) = rfd::FileDialog::new().add_filter("Datos", &["csv", "json"]).pick_file() {
+            let p = path.display().to_string();
+            self.dlg_data.update(cx, |s, cx| s.set_value(p, window, cx));
+        }
+    }
+
+    /// Scripts que corren antes y después de cada petición de la colección.
+    pub fn open_collection_scripts_dialog(&mut self, cid: Uuid, window: &mut Window, cx: &mut Cx) {
+        let Some(c) = self.ws.collection(cid) else { return };
+        let (name, sc) = (c.name.clone(), c.scripts.clone());
+        self.dlg_pre.update(cx, |s, cx| s.set_value(sc.pre_request, window, cx));
+        self.dlg_test.update(cx, |s, cx| s.set_value(sc.tests, window, cx));
+        let view = cx.entity().downgrade();
+        let (pre, test) = (self.dlg_pre.clone(), self.dlg_test.clone());
+        window.open_dialog(cx, move |d, _, cx| {
+            let box_ = |e: &Entity<gpui_kit::component::input::EditorState>, cx: &App| {
+                div()
+                    .h(px(170.))
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .overflow_hidden()
+                    .child(Editor::new(e).h(relative(1.)))
+            };
+            d.title(format!("Scripts de «{name}»"))
+                .w(px(720.))
+                .child(
+                    v_flex()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("Corren en cada petición de la colección, antes que los de la propia petición."),
+                        )
+                        .child(field_label("Antes de enviar", cx))
+                        .child(box_(&pre, cx))
+                        .child(field_label("Pruebas", cx))
+                        .child(box_(&test, cx)),
+                )
+                .footer(footer(&view, "Guardar", move |this, _, cx| {
+                    this.save_collection_scripts(cid, cx);
+                    true
+                }))
+        });
+    }
+
     pub fn open_runner_dialog(&mut self, window: &mut Window, cx: &mut Cx) {
         let view = cx.entity().downgrade();
         window.open_dialog(cx, move |d, _, cx| {
@@ -1604,17 +1948,31 @@ impl Estafeta {
             let this = this.read(cx);
             let Some(run) = &this.runner else { return d.title("Ejecutar colección") };
             let theme = cx.theme();
-            let ok = run.rows.iter().filter(|r| r.ok()).count();
+            let ok = run.rows.iter().filter(|r| r.ok() && !r.skipped).count();
             let skipped = run.rows.iter().filter(|r| r.skipped).count();
             let failed = run.rows.len() - ok - skipped;
+            let t_pass: usize = run.rows.iter().map(|r| r.passed).sum();
+            let t_fail: usize = run.rows.iter().map(|r| r.failed).sum();
+            let tests = if t_pass + t_fail > 0 { format!(" Pruebas: {t_pass} bien, {t_fail} mal.") } else { String::new() };
             let summary = if run.done {
-                let extra = if skipped > 0 { format!(", {skipped} sin ejecutar (WebSocket)") } else { String::new() };
-                format!("Terminó: {ok} correctas, {failed} con error{extra}, de {}.", run.total)
+                let extra = if skipped > 0 { format!(", {skipped} sin ejecutar") } else { String::new() };
+                format!("Terminó: {ok} correctas, {failed} con error{extra}, de {}.{tests}", run.total)
             } else {
-                format!("Ejecutando {} de {}…", run.rows.len() + 1, run.total)
+                format!("Ejecutando {} de {}…{tests}", run.rows.len() + 1, run.total)
             };
-            let rows = v_flex().children(run.rows.iter().map(|r| {
-                h_flex()
+            let rounds = run.rounds;
+            let rows = v_flex().children(run.rows.iter().enumerate().flat_map(|(ix, r)| {
+                let header = (rounds > 1 && (ix == 0 || run.rows[ix - 1].iteration != r.iteration)).then(|| {
+                    div()
+                        .pt_2()
+                        .pb_1()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.muted_foreground)
+                        .child(format!("VUELTA {} DE {rounds}", r.iteration + 1))
+                        .into_any_element()
+                });
+                let row = h_flex()
                     .items_center()
                     .gap_3()
                     .py_1p5()
@@ -1629,6 +1987,10 @@ impl Estafeta {
                         div().w(px(48.)).text_xs().font_weight(FontWeight::BOLD).text_color(color).child(label)
                     })
                     .child(div().flex_1().truncate().child(r.name.clone()))
+                    .child(div().w(px(64.)).flex().justify_end().when(r.passed + r.failed > 0, |el| {
+                        let color = if r.failed == 0 { palette::green() } else { palette::red() };
+                        el.child(div().text_xs().text_color(color).child(format!("{}/{}", r.passed, r.passed + r.failed)))
+                    }))
                     .child(div().w(px(96.)).flex().child(match (r.skipped, r.grpc_code, r.status) {
                         (true, _, _) => status_pill("omitida", theme.muted_foreground),
                         (_, Some(c), _) => status_pill(estafeta_core::grpc::code_name(c), grpc_code_color(c)),
@@ -1643,12 +2005,22 @@ impl Estafeta {
                             .text_color(theme.muted_foreground)
                             .child(if r.skipped { String::new() } else { format!("{:.0} ms", r.ms) }),
                     )
+                    .into_any_element();
+                let fails = (!r.failures.is_empty()).then(|| {
+                    v_flex()
+                        .pl(px(60.))
+                        .pb_1()
+                        .children(r.failures.iter().map(|f| div().text_xs().text_color(theme.danger).child(f.clone())))
+                        .into_any_element()
+                });
+                header.into_iter().chain(Some(row)).chain(fails)
             }));
             let errors = v_flex().gap_1().children(run.rows.iter().filter_map(|r| {
-                r.error.as_ref().map(|e| div().text_xs().text_color(theme.danger).child(format!("{}: {e}", r.name)))
+                let vuelta = if rounds > 1 { format!(" (vuelta {})", r.iteration + 1) } else { String::new() };
+                r.error.as_ref().map(|e| div().text_xs().text_color(theme.danger).child(format!("{}{vuelta}: {e}", r.name)))
             }));
             d.title(format!("Ejecutar «{}»", run.collection))
-                .w(px(640.))
+                .w(px(720.))
                 .child(
                     v_flex()
                         .gap_2()

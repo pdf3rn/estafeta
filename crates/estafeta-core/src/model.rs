@@ -342,6 +342,25 @@ pub struct Request {
     pub ws: WsConfig,
     #[serde(default, skip_serializing_if = "GrpcConfig::is_default")]
     pub grpc: GrpcConfig,
+    /// Scripts en JavaScript con la API `pm` de Postman.
+    #[serde(default, skip_serializing_if = "Scripts::is_empty")]
+    pub scripts: Scripts,
+}
+
+/// Scripts de una petición: el previo corre antes de enviarla y el de
+/// pruebas después de recibir la respuesta.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Scripts {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub pre_request: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tests: String,
+}
+
+impl Scripts {
+    pub fn is_empty(&self) -> bool {
+        self.pre_request.trim().is_empty() && self.tests.trim().is_empty()
+    }
 }
 
 impl Default for Request {
@@ -359,6 +378,7 @@ impl Default for Request {
             kind: RequestKind::Http,
             ws: WsConfig::default(),
             grpc: GrpcConfig::default(),
+            scripts: Scripts::default(),
         }
     }
 }
@@ -408,6 +428,8 @@ pub struct Folder {
     pub items: Vec<Item>,
     #[serde(default)]
     pub auth: Auth,
+    #[serde(default, skip_serializing_if = "Scripts::is_empty")]
+    pub scripts: Scripts,
 }
 
 impl Folder {
@@ -418,6 +440,7 @@ impl Folder {
             description: String::new(),
             items: Vec::new(),
             auth: Auth::Inherit,
+            scripts: Scripts::default(),
         }
     }
 }
@@ -458,6 +481,9 @@ pub struct Collection {
     pub variables: Vec<KeyValue>,
     #[serde(default = "no_auth")]
     pub auth: Auth,
+    /// Scripts que corren antes y después de cada petición de la colección.
+    #[serde(default, skip_serializing_if = "Scripts::is_empty")]
+    pub scripts: Scripts,
 }
 
 fn no_auth() -> Auth {
@@ -473,6 +499,7 @@ impl Collection {
             items: Vec::new(),
             variables: Vec::new(),
             auth: Auth::None,
+            scripts: Scripts::default(),
         }
     }
 
@@ -568,6 +595,33 @@ impl Collection {
             .find(|a| !matches!(a, Auth::Inherit))
             .cloned()
             .unwrap_or(Auth::None)
+    }
+
+    /// Scripts de la colección y de las carpetas que contienen a un ítem,
+    /// de afuera hacia adentro (sin contar los del propio ítem). Postman los
+    /// corre en ese orden antes del script de la petición.
+    pub fn parent_scripts(&self, item_id: Uuid) -> Vec<(String, Scripts)> {
+        fn walk(items: &[Item], id: Uuid, chain: &mut Vec<(String, Scripts)>) -> bool {
+            for it in items {
+                if it.id() == id {
+                    return true;
+                }
+                if let Item::Folder(f) = it {
+                    chain.push((format!("carpeta «{}»", f.name), f.scripts.clone()));
+                    if walk(&f.items, id, chain) {
+                        return true;
+                    }
+                    chain.pop();
+                }
+            }
+            false
+        }
+        let mut chain = vec![("colección".to_string(), self.scripts.clone())];
+        if !walk(&self.items, item_id, &mut chain) {
+            return Vec::new();
+        }
+        chain.retain(|(_, s)| !s.is_empty());
+        chain
     }
 
     /// Autenticación efectiva de una petición guardada en la colección.
