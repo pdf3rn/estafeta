@@ -65,10 +65,17 @@ pub struct KeyValue {
     pub value: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
+    /// Variable secreta: el valor se oculta en pantalla.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub secret: bool,
 }
 
 fn yes() -> bool {
     true
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl KeyValue {
@@ -78,6 +85,7 @@ impl KeyValue {
             key: key.into(),
             value: value.into(),
             description: String::new(),
+            secret: false,
         }
     }
 
@@ -807,6 +815,8 @@ pub struct Settings {
     pub proxy: String,
     /// Tamaño máximo de cuerpo que se muestra en pantalla (MB).
     pub max_display_mb: usize,
+    /// Mostrar la respuesta con formato y colores (si no, tal cual llegó).
+    pub pretty_response: bool,
 }
 
 impl Default for Settings {
@@ -819,6 +829,7 @@ impl Default for Settings {
             history_limit: 200,
             proxy: String::new(),
             max_display_mb: 5,
+            pretty_response: true,
         }
     }
 }

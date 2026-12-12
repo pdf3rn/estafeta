@@ -325,7 +325,7 @@ impl Reqster {
                 .rows(12)
                 .placeholder("Pegá aquí el JSON de una colección o un entorno, o un comando cURL")
         });
-        let dlg_kv = cx.new(|cx| KvEditor::new("dlgkv", "Variable", "Valor", window, cx));
+        let dlg_kv = cx.new(|cx| KvEditor::new("dlgkv", "Variable", "Valor", window, cx).for_variables(window, cx));
 
         let mut subs = Vec::new();
         subs.push(cx.subscribe_in(&url, window, |this, st, ev: &InputEvent, window, cx| match ev {
@@ -618,13 +618,14 @@ impl Reqster {
             });
             return;
         }
+        let pretty = self.ws.settings.pretty_response;
         let lang = match &self.tab().response {
-            Some(RespState::Ok(r)) if !r.is_binary() => r.syntax(),
+            Some(RespState::Ok(r)) if pretty && !r.is_binary() => r.syntax(),
             _ => "text",
         };
         let text = match &self.tab().response {
             Some(RespState::Ok(r)) if !r.is_binary() => {
-                let mut t = r.pretty_body();
+                let mut t = if pretty { r.pretty_body() } else { r.body_text() };
                 if t.len() > max {
                     let mut cut = max;
                     while !t.is_char_boundary(cut) {
@@ -1119,9 +1120,22 @@ impl Reqster {
         window.push_notification(format!("Código en {} copiado.", self.code_lang.label()), cx);
     }
 
+    /// Cambia entre ver la respuesta con formato y colores o tal cual llegó.
+    /// La elección se recuerda para las próximas respuestas.
+    pub fn set_pretty_response(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ws.settings.pretty_response == on {
+            return;
+        }
+        self.ws.settings.pretty_response = on;
+        self.persist();
+        self.show_response(window, cx);
+        cx.notify();
+    }
+
     pub fn copy_response(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(RespState::Ok(r)) = &self.tab().response {
-            cx.write_to_clipboard(ClipboardItem::new_string(r.pretty_body()));
+            let text = if self.ws.settings.pretty_response { r.pretty_body() } else { r.body_text() };
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
             window.push_notification("Respuesta copiada.", cx);
         }
     }
@@ -1635,6 +1649,29 @@ impl Reqster {
         cx.notify();
     }
 
+    /// Copia un entorno con todas sus variables, con el nombre «… (copia)».
+    pub fn duplicate_env(&mut self, id: Uuid, cx: &mut Context<Self>) {
+        let Some(src) = self.ws.environments.iter().find(|e| e.id == id) else { return };
+        let mut copy = Environment::new(format!("{} (copia)", src.name));
+        copy.variables = src.variables.clone();
+        let pos = self.ws.environments.iter().position(|e| e.id == id).map(|p| p + 1).unwrap_or(self.ws.environments.len());
+        self.ws.environments.insert(pos, copy);
+        self.persist();
+        cx.notify();
+    }
+
+    pub fn export_env(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(e) = self.ws.environments.iter().find(|e| e.id == id) else { return };
+        let json = intercambio::export_environment(e);
+        let file = format!("{}.environment.json", e.name);
+        if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {
+            match std::fs::write(&path, json) {
+                Ok(_) => window.push_notification(format!("Entorno exportado a {}", path.display()), cx),
+                Err(e) => window.push_notification(format!("No se pudo exportar: {e}"), cx),
+            }
+        }
+    }
+
     pub fn delete_env(&mut self, id: Uuid, cx: &mut Context<Self>) {
         self.ws.environments.retain(|e| e.id != id);
         if self.ws.active_environment == Some(id) {
@@ -1850,5 +1887,5 @@ fn field_to_kv(f: &FormField) -> KeyValue {
         FormFieldKind::File => format!("@{}", f.value),
         FormFieldKind::Text => f.value.clone(),
     };
-    KeyValue { enabled: f.enabled, key: f.key.clone(), value, description: String::new() }
+    KeyValue { enabled: f.enabled, key: f.key.clone(), value, description: String::new(), secret: false }
 }

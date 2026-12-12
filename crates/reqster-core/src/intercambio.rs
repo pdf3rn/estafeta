@@ -56,6 +56,7 @@ fn kv_list(v: Option<&Value>) -> Vec<KeyValue> {
                     key: s(e.get("key")),
                     value: s(e.get("value")),
                     description: description(e.get("description")),
+                    secret: e.get("type").and_then(|t| t.as_str()) == Some("secret"),
                 })
                 .collect()
         })
@@ -476,7 +477,8 @@ pub fn export_environment(e: &Environment) -> String {
         "id": e.id.to_string(),
         "name": e.name,
         "values": e.variables.iter().filter(|k| !k.is_blank()).map(|k| json!({
-            "key": k.key, "value": k.value, "enabled": k.enabled, "type": "default"
+            "key": k.key, "value": k.value, "enabled": k.enabled,
+            "type": if k.secret { "secret" } else { "default" }
         })).collect::<Vec<_>>(),
     });
     serde_json::to_string_pretty(&v).expect("json")

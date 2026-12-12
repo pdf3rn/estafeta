@@ -19,7 +19,7 @@ gpui_kit::assets::icon_assets!(ExtraIcons, [
     SendHorizontal, Import, FolderPlus, Earth, FlaskConical, Variable, CodeXml,
     Library, Clock, SlidersHorizontal, KeyRound, List, ListEnd, Braces, Cookie, FileOutput, FileCode, FileUp,
     Zap, Save, Trash, Pencil, CopyPlus, Download, Plug, Unplug, MessageSquare, MessagesSquare,
-    BookmarkPlus, WandSparkles, Eraser, Radio, Keyboard, FolderInput, Terminal, ExternalLink, RotateCcw
+    BookmarkPlus, WandSparkles, Lock, LockOpen, Eraser, Radio, Keyboard, FolderInput, Terminal, ExternalLink, RotateCcw
 ]);
 
 /// Íconos básicos más los que agrega Reqster.

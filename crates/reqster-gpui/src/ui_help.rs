@@ -234,11 +234,30 @@ impl Reqster {
         );
     }
 
+    pub fn confirm_delete_env(&mut self, id: Uuid, window: &mut Window, cx: &mut Cx) {
+        let Some(e) = self.ws.environments.iter().find(|e| e.id == id) else { return };
+        let n = e.variables.iter().filter(|k| !k.is_blank()).count();
+        confirm_danger(
+            cx.entity().downgrade(),
+            window,
+            cx,
+            format!("¿Eliminar el entorno «{}»?", e.name),
+            format!("Se borran sus {n} variables. Si querés guardarlas, exportalo antes."),
+            "Eliminar",
+            move |this, _, cx| this.delete_env(id, cx),
+        );
+    }
+
     // ---------- variables en uso ----------
 
     /// Dónde está definida una variable, con el orden de prioridad del envío.
     fn var_origin(&self, coll: Option<Uuid>, name: &str) -> Option<(String, String)> {
-        let find = |kvs: &[KeyValue]| kvs.iter().rev().find(|k| k.enabled && k.key == name).map(|k| k.value.clone());
+        let find = |kvs: &[KeyValue]| {
+            kvs.iter()
+                .rev()
+                .find(|k| k.enabled && k.key == name)
+                .map(|k| if k.secret { "•••••• (secreta)".to_string() } else { k.value.clone() })
+        };
         if let Some(env) = self.ws.active_env() {
             if let Some(v) = find(&env.variables) {
                 return Some((v, format!("Entorno «{}»", env.name)));

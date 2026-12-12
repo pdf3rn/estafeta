@@ -818,7 +818,15 @@ impl Reqster {
                     .child(div().text_xs().text_color(muted).child(format!("{} var.", e.variables.len())))
                     .context_menu(move |menu, _, _| {
                         menu.item(PopupMenuItem::new("Editar…").icon(Lucide::Pencil).on_click(act(&v, move |this, w, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx))))
-                            .item(PopupMenuItem::new("Eliminar").icon(Lucide::Trash).danger().on_click(act(&v, move |this, _, cx| this.delete_env(id, cx))))
+                            .item(
+                                PopupMenuItem::new(if is_active { "Desactivar" } else { "Usar este entorno" })
+                                    .icon(Lucide::Earth)
+                                    .on_click(act(&v, move |this, _, cx| this.set_active_env(if is_active { None } else { Some(id) }, cx))),
+                            )
+                            .item(PopupMenuItem::new("Duplicar").icon(Lucide::CopyPlus).on_click(act(&v, move |this, _, cx| this.duplicate_env(id, cx))))
+                            .item(PopupMenuItem::new("Exportar…").icon(Lucide::Download).on_click(act(&v, move |this, w, cx| this.export_env(id, w, cx))))
+                            .separator()
+                            .item(PopupMenuItem::new("Eliminar…").icon(Lucide::Trash).danger().on_click(act(&v, move |this, w, cx| this.confirm_delete_env(id, w, cx))))
                     }),
             );
         }
@@ -1610,6 +1618,8 @@ impl Reqster {
             _ => "Cuerpo",
         };
         let binary = r.is_binary();
+        let can_pretty = !binary && r.syntax() != "text";
+        let pretty = self.ws.settings.pretty_response;
         let ctype = r.content_type().to_string();
         let size = r.body.len();
         let headers = r.headers.clone();
@@ -1641,6 +1651,34 @@ impl Reqster {
                 cx,
             ))
             .child(div().flex_1())
+            .when(can_pretty && self.resp_section == 0, |el| {
+                el.child(
+                    h_flex()
+                        .gap_0p5()
+                        .p_0p5()
+                        .rounded_md()
+                        .bg(cx.theme().muted)
+                        .child(
+                            crate::ui::boton("resp-pretty")
+                                .label("Con formato")
+                                .xsmall()
+                                .ghost()
+                                .selected(pretty)
+                                .tooltip("Ordenada y con colores")
+                                .on_click(cx.listener(|this, _, w, cx| this.set_pretty_response(true, w, cx))),
+                        )
+                        .child(
+                            crate::ui::boton("resp-raw")
+                                .label("Tal cual")
+                                .xsmall()
+                                .ghost()
+                                .selected(!pretty)
+                                .tooltip("El texto exacto que mandó el servidor")
+                                .on_click(cx.listener(|this, _, w, cx| this.set_pretty_response(false, w, cx))),
+                        ),
+                )
+                .child(div().w(px(8.)))
+            })
             .child(crate::ui::boton("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.copy_response(w, cx))))
             .child(crate::ui::boton("save-resp").icon(Lucide::Download).label("Guardar…").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.save_response_file(w, cx))));
 
@@ -2135,7 +2173,7 @@ impl Reqster {
         let (name, vars) = self.env_vars(target);
         self.dlg_env = target;
         self.dlg_name.update(cx, |s, cx| s.set_value(name, window, cx));
-        self.dlg_kv.update(cx, |e, cx| e.set_rows(&vars, window, cx));
+        self.dlg_kv.update(cx, |e, cx| e.reset(&vars, window, cx));
         let title = match target {
             EnvTarget::New => "Nuevo entorno",
             EnvTarget::Env(_) => "Editar entorno",
@@ -2146,13 +2184,18 @@ impl Reqster {
         let (name_in, kv) = (self.dlg_name.clone(), self.dlg_kv.clone());
         window.open_dialog(cx, move |d, _, cx| {
             d.title(title)
-                .w(px(640.))
+                .w(px(860.))
                 .child(
                     v_flex()
                         .gap_2()
-                        .when(target != EnvTarget::Globals, |d| d.child(field_label("Nombre", cx)).child(Input::new(&name_in)))
-                        .child(field_label("Usalas en URL, encabezados o cuerpo como {{nombre}}.", cx))
-                        .child(div().id("env-kv").max_h(px(360.)).overflow_y_scrollbar().child(kv.clone())),
+                        .when(target != EnvTarget::Globals, |d| {
+                            d.child(field_label("Nombre", cx)).child(div().w(px(360.)).child(Input::new(&name_in)))
+                        })
+                        .child(field_label(
+                            "Usalas en la URL, los encabezados o el cuerpo como {{nombre}}. Las secretas se ocultan en pantalla.",
+                            cx,
+                        ))
+                        .child(div().id("env-kv").max_h(px(420.)).overflow_y_scrollbar().pr_3().child(kv.clone())),
                 )
                 .footer(footer(&view, "Guardar", |this, _, cx| {
                     let n = this.dlg_name.read(cx).value().to_string();

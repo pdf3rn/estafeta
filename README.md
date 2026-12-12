@@ -69,6 +69,9 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Cuerpo con formato y colores según su tipo: JSON, XML y HTML con sangría,
   y también JavaScript, CSS y YAML. Encabezados, cookies y la petición
   tal como salió (con las variables ya reemplazadas).
+- "Con formato" o "Tal cual": la respuesta se ve ordenada y con colores por
+  defecto, y con un toque se ve el texto exacto que mandó el servidor. La
+  elección se recuerda.
 - Copiar o guardar la respuesta en un archivo. Las binarias se detectan.
 
 **WebSocket**
@@ -127,6 +130,12 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Entornos y variables globales; `{{variable}}` en URL, encabezados, cuerpo
   y autorización. Variables dinámicas: `{{$guid}}`, `{{$timestamp}}`,
   `{{$isoTimestamp}}`, `{{$randomInt}}`, `{{$randomBoolean}}`.
+- Ventana de entornos con buscador, contador, variables secretas (el valor se
+  oculta y se ve con el ojo; al exportar quedan marcadas como `secret`) y
+  avisos de nombres repetidos o escritos con llaves. Los entornos se pueden
+  duplicar, exportar y eliminar con confirmación.
+- Edición en bloque en parámetros, encabezados, formularios y variables:
+  una línea `clave: valor` por par, y `//` adelante para desactivarla.
 - Historial de envíos.
 - Ejecutar una colección entera y ver el resultado de cada petición y de
   sus pruebas, con varias vueltas y un archivo de datos CSV o JSON (una fila
