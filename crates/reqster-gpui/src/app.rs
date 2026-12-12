@@ -579,7 +579,10 @@ impl Reqster {
 
     pub fn load_body_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let body = self.tab().req.body.clone();
-        self.raw.update(cx, |s, cx| s.set_value(body.raw.clone(), window, cx));
+        self.raw.update(cx, |s, cx| {
+            s.set_highlighter(body.raw_lang.highlight(), cx);
+            s.set_value(body.raw.clone(), window, cx);
+        });
         let rows: Vec<KeyValue> = if body.mode == BodyMode::FormData {
             body.form_data.iter().map(field_to_kv).collect()
         } else {
@@ -609,9 +612,16 @@ impl Reqster {
         let max = self.ws.settings.max_display_mb.max(1) * 1024 * 1024;
         if self.tab().req.kind == RequestKind::Grpc {
             let text = self.tab().grpc.as_ref().map(grpc_text).unwrap_or_default();
-            self.resp_body.update(cx, |s, cx| s.set_value(text, window, cx));
+            self.resp_body.update(cx, |s, cx| {
+                s.set_highlighter("json", cx);
+                s.set_value(text, window, cx);
+            });
             return;
         }
+        let lang = match &self.tab().response {
+            Some(RespState::Ok(r)) if !r.is_binary() => r.syntax(),
+            _ => "text",
+        };
         let text = match &self.tab().response {
             Some(RespState::Ok(r)) if !r.is_binary() => {
                 let mut t = r.pretty_body();
@@ -627,7 +637,10 @@ impl Reqster {
             }
             _ => String::new(),
         };
-        self.resp_body.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.resp_body.update(cx, |s, cx| {
+            s.set_highlighter(lang, cx);
+            s.set_value(text, window, cx);
+        });
     }
 
     // ---------- pestañas ----------
@@ -804,6 +817,7 @@ impl Reqster {
         let t = self.tab_mut();
         t.req.body.raw_lang = lang;
         t.dirty = true;
+        self.raw.update(cx, |s, cx| s.set_highlighter(lang.highlight(), cx));
         cx.notify();
     }
 
@@ -1402,20 +1416,26 @@ impl Reqster {
         cx.notify();
     }
 
-    /// Da formato al cuerpo JSON de la pestaña activa.
+    /// Da formato al cuerpo de la pestaña activa: JSON, XML o HTML.
     pub fn format_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (mode, target) = {
+        let (mode, lang, target) = {
             let b = &self.tab().req.body;
             match b.mode {
-                BodyMode::Raw => (b.mode, b.raw.clone()),
-                BodyMode::GraphQl => (b.mode, b.graphql_variables.clone()),
+                BodyMode::Raw => (b.mode, b.raw_lang, b.raw.clone()),
+                BodyMode::GraphQl => (b.mode, RawLang::Json, b.graphql_variables.clone()),
                 _ => return,
             }
         };
-        match reqster_core::formato::pretty_json(&target) {
+        let result = match lang {
+            RawLang::Json => reqster_core::formato::pretty_json(&target),
+            RawLang::Xml => reqster_core::formato::pretty_markup(&target, true),
+            RawLang::Html => reqster_core::formato::pretty_markup(&target, false),
+            _ => return,
+        };
+        match result {
             Ok(pretty) => {
                 if pretty == target {
-                    window.push_notification("El JSON ya tiene formato.", cx);
+                    window.push_notification(format!("El {} ya tiene formato.", lang.label()), cx);
                     return;
                 }
                 let t = self.tab_mut();

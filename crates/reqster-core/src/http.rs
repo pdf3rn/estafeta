@@ -268,15 +268,29 @@ impl ResponseData {
     }
 
     /// Cuerpo formateado: JSON con sangría si se puede, si no el texto tal cual.
+    /// Cuerpo con formato: JSON con sangría (respetando el orden y los
+    /// números tal como vinieron), y XML o HTML con una etiqueta por línea.
+    /// Si no se puede leer, se muestra tal cual.
     pub fn pretty_body(&self) -> String {
-        if self.is_json() {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&self.body) {
-                if let Ok(s) = serde_json::to_string_pretty(&v) {
-                    return s;
-                }
+        let text = self.body_text();
+        match self.syntax() {
+            "json" => crate::formato::pretty_json(&text).unwrap_or(text),
+            "html" => {
+                let xml = !self.content_type().to_ascii_lowercase().contains("html");
+                crate::formato::pretty_markup(&text, xml).unwrap_or(text)
             }
+            _ => text,
         }
-        self.body_text()
+    }
+
+    /// Lenguaje para el resaltado de sintaxis de la respuesta.
+    pub fn syntax(&self) -> &'static str {
+        let head = &self.body[..self.body.len().min(64 * 1024)];
+        let head = String::from_utf8_lossy(head);
+        if self.is_json() {
+            return "json";
+        }
+        crate::formato::syntax_for(self.content_type(), &head)
     }
 
     pub fn is_binary(&self) -> bool {

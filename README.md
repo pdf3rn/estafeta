@@ -27,9 +27,12 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Copiar como cURL o generar el código de la petición en JavaScript (fetch),
   Python (requests), Go (net/http), Rust (reqwest), HTTPie y PowerShell, con
   las variables y la autorización ya puestas.
-- Botón "Dar formato" para el JSON del cuerpo: respeta el orden de las
-  claves y las variables sueltas como `"id": {{id}}`, y si hay un error dice
-  en qué línea está y qué falta.
+- Colores de sintaxis en el cuerpo según el tipo elegido (JSON, XML, HTML o
+  JavaScript) y en las consultas GraphQL.
+- Botón "Dar formato" para el cuerpo en JSON, XML o HTML. En JSON respeta el
+  orden de las claves y las variables sueltas como `"id": {{id}}`, y si hay un
+  error dice en qué línea está y qué falta. En XML avisa si una etiqueta quedó
+  sin cerrar.
 
 **Comodidad**
 - Pegar un comando cURL en la barra de dirección (por ejemplo, el que copia
@@ -63,7 +66,8 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 
 **Respuesta**
 - Estado, tiempo total, tiempo al primer byte, tamaño y versión HTTP.
-- Cuerpo con formato (JSON indentado), encabezados, cookies y la petición
+- Cuerpo con formato y colores según su tipo: JSON, XML y HTML con sangría,
+  y también JavaScript, CSS y YAML. Encabezados, cookies y la petición
   tal como salió (con las variables ya reemplazadas).
 - Copiar o guardar la respuesta en un archivo. Las binarias se detectan.
 
@@ -202,7 +206,7 @@ Atajos principales (Cmd en macOS):
 | Ctrl+Tab / Ctrl+Shift+Tab | Pestaña siguiente / anterior |
 | Ctrl+K | Buscar peticiones |
 | Ctrl+L | Ir a la dirección |
-| Ctrl+Shift+F | Dar formato al JSON del cuerpo |
+| Ctrl+Shift+F | Dar formato al cuerpo (JSON, XML o HTML) |
 | Ctrl+, | Ajustes |
 | Ctrl+/ o F1 | Ver todos los atajos |
 
@@ -283,7 +287,7 @@ un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de 
 ```
 crates/
   reqster-core   modelo, variables, cliente HTTP, WebSocket, SSE, gRPC, scripts,
-                 generar código, formato de JSON, búsqueda, importar y exportar,
+                 generar código, formato de JSON, XML y HTML, búsqueda, importar y exportar,
                  cURL, guardado y respaldos
   reqster-gpui   aplicación de escritorio (GPUI)
   reqster-cli    herramienta de terminal

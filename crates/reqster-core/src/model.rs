@@ -190,6 +190,16 @@ impl RawLang {
         }
     }
 
+    /// Lenguaje para el resaltado de sintaxis del editor.
+    pub fn highlight(self) -> &'static str {
+        match self {
+            RawLang::Json => "json",
+            RawLang::Text => "text",
+            RawLang::Xml | RawLang::Html => "html",
+            RawLang::JavaScript => "javascript",
+        }
+    }
+
     pub fn content_type(self) -> &'static str {
         match self {
             RawLang::Json => "application/json",

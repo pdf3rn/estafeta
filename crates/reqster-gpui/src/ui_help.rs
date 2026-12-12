@@ -28,7 +28,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Enter", "Enviar desde la dirección"),
             ("Ctrl+S", "Guardar la petición"),
             ("Ctrl+L", "Ir a la dirección"),
-            ("Ctrl+Shift+F", "Dar formato al JSON del cuerpo"),
+            ("Ctrl+Shift+F", "Dar formato al cuerpo (JSON, XML o HTML)"),
         ],
     ),
     (

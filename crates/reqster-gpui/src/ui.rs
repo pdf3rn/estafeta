@@ -1509,7 +1509,8 @@ impl Reqster {
                     }),
             );
         }
-        let can_format = (mode == BodyMode::Raw && lang == RawLang::Json) || mode == BodyMode::GraphQl;
+        let can_format = (mode == BodyMode::Raw && matches!(lang, RawLang::Json | RawLang::Xml | RawLang::Html))
+            || mode == BodyMode::GraphQl;
         if can_format {
             modes = modes.child(div().flex_1()).child(
                 crate::ui::boton("body-format")
@@ -1517,7 +1518,11 @@ impl Reqster {
                     .label("Dar formato")
                     .xsmall()
                     .ghost()
-                    .tooltip(if mode == BodyMode::GraphQl { "Ordenar el JSON de las variables (Ctrl+Shift+F)" } else { "Ordenar el JSON con sangría (Ctrl+Shift+F)" })
+                    .tooltip(match (mode, lang) {
+                        (BodyMode::GraphQl, _) => "Ordenar el JSON de las variables (Ctrl+Shift+F)",
+                        (_, RawLang::Json) => "Ordenar el JSON con sangría (Ctrl+Shift+F)",
+                        _ => "Poner una etiqueta por línea con sangría (Ctrl+Shift+F)",
+                    })
                     .on_click(cx.listener(|this, _, w, cx| this.format_body(w, cx))),
             );
         }
@@ -1595,7 +1600,15 @@ impl Reqster {
         };
 
         let status = r.status;
-        let is_json = r.is_json();
+        let body_tab = match r.syntax() {
+            "json" => "Cuerpo · JSON",
+            "html" if r.content_type().to_ascii_lowercase().contains("html") => "Cuerpo · HTML",
+            "html" => "Cuerpo · XML",
+            "javascript" => "Cuerpo · JavaScript",
+            "css" => "Cuerpo · CSS",
+            "yaml" => "Cuerpo · YAML",
+            _ => "Cuerpo",
+        };
         let binary = r.is_binary();
         let ctype = r.content_type().to_string();
         let size = r.body.len();
@@ -1699,7 +1712,7 @@ impl Reqster {
                         this.resp_section = *ix;
                         cx.notify();
                     }))
-                    .child(itab(Lucide::Braces, if is_json { "Cuerpo · JSON" } else { "Cuerpo" }))
+                    .child(itab(Lucide::Braces, body_tab))
                     .child(itab(Lucide::FlaskConical, if has_tests { format!("Pruebas ({t_pass}/{})", t_pass + t_fail) } else { "Pruebas".into() }))
                     .child(itab(Lucide::List, format!("Encabezados ({n_headers})")))
                     .child(itab(Lucide::Cookie, format!("Cookies ({n_cookies})")))
