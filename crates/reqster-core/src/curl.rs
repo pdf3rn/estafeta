@@ -83,9 +83,64 @@ pub enum CurlError {
     NoUrl,
 }
 
+/// Dice si un texto parece un comando cURL (empieza con `curl` y un espacio).
+pub fn looks_like_curl(text: &str) -> bool {
+    let t = text.trim_start();
+    t.len() > 5 && t[..4].eq_ignore_ascii_case("curl") && t[4..].starts_with([' ', '\t', '\n', '\r'])
+}
+
+/// Une las líneas cortadas con `\` al final. También acepta el caso en que
+/// el comando se pegó en un campo de una sola línea y los saltos de línea
+/// desaparecieron, dejando `\` seguido de espacios antes de la opción
+/// siguiente. Dentro de comillas no toca nada.
+fn join_continuations(cmd: &str) -> String {
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut out = String::with_capacity(cmd.len());
+    let mut quote: Option<char> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                } else if q == '"' && c == '\\' && i + 1 < chars.len() {
+                    out.push(c);
+                    out.push(chars[i + 1]);
+                    i += 2;
+                    continue;
+                }
+                out.push(c);
+            }
+            None if c == '\'' || c == '"' => {
+                quote = Some(c);
+                out.push(c);
+            }
+            None if c == '\\' => {
+                let mut j = i + 1;
+                while j < chars.len() && matches!(chars[j], ' ' | '\t' | '\r' | '\n') {
+                    j += 1;
+                }
+                let gap = &chars[i + 1..j];
+                let newline = gap.iter().any(|c| *c == '\n' || *c == '\r');
+                let next_starts_arg = j >= chars.len() || matches!(chars[j], '-' | '\'' | '"');
+                if !gap.is_empty() && (newline || next_starts_arg) {
+                    out.push(' ');
+                    i = j;
+                    continue;
+                }
+                out.push(c);
+            }
+            None => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Convierte un comando cURL (como el que copia el navegador) en una petición.
 pub fn from_curl(cmd: &str) -> Result<Request, CurlError> {
-    let cleaned = cmd.replace("\\\r\n", " ").replace("\\\n", " ");
+    let cleaned = join_continuations(cmd);
     let args = shell_words::split(&cleaned).map_err(|e| CurlError::Parse(e.to_string()))?;
     let mut it = args.into_iter().peekable();
     if it.peek().map(|a| a == "curl").unwrap_or(false) {
@@ -205,6 +260,24 @@ pub fn from_curl(cmd: &str) -> Result<Request, CurlError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_pasted_in_single_line() {
+        // Así queda un comando de varias líneas pegado en la barra de dirección:
+        // los saltos de línea desaparecen y quedan las barras invertidas.
+        let r = from_curl(
+            "curl 'https://api.x.io/v1/items?limit=5' \\  -H 'accept: application/json' \\  -H 'content-type: application/json' \\  --data-raw '{\"a\":\"b \\\\ c\"}'",
+        )
+        .unwrap();
+        assert_eq!(r.method, Method::Post);
+        assert_eq!(r.url, "https://api.x.io/v1/items?limit=5");
+        assert_eq!(r.headers.len(), 2);
+        assert_eq!(r.body.raw, "{\"a\":\"b \\\\ c\"}");
+        assert!(looks_like_curl("  curl https://x.io"));
+        assert!(looks_like_curl("CURL -X GET x"));
+        assert!(!looks_like_curl("curlx"));
+        assert!(!looks_like_curl("https://curl.se"));
+    }
 
     #[test]
     fn parse_browser_curl() {

@@ -32,6 +32,11 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
   en qué línea está y qué falta.
 
 **Comodidad**
+- Pegar un comando cURL en la barra de dirección (por ejemplo, el que copia
+  el navegador con "Copiar como cURL") lo convierte en la petición completa:
+  método, dirección, encabezados, cuerpo y autorización. El aviso que aparece
+  tiene un botón para deshacerlo. Si lo escribís a mano, se convierte al
+  apretar Enter.
 - Buscador en la barra lateral (Ctrl+K): filtra por nombre, dirección o
   método, sin importar mayúsculas ni acentos. Enter abre el primer resultado.
 - Menú con clic derecho en cada petición: abrir, renombrar, duplicar, copiar
@@ -47,6 +52,8 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
   petición, con su valor y de dónde sale (entorno, colección o globales), y
   marca las que no tienen valor.
 - Ayuda con todos los atajos de teclado (Ctrl+/ o el botón del teclado).
+- El cursor del mouse muestra la mano en todo lo que se puede presionar
+  (botones, pestañas, casillas y menús) y la barra de texto en los campos.
 
 ![Mover una petición](docs/captura-mover-peticion.png)
 
@@ -281,6 +288,8 @@ crates/
   reqster-gpui   aplicación de escritorio (GPUI)
   reqster-cli    herramienta de terminal
 packaging/linux   archivo .desktop e instalador con el ícono
+vendor/gpui-component   copia de la librería de componentes con dos cambios
+                        de cursor (ver CAMBIOS-REQSTER.md adentro)
 ```
 
 `cargo test -p reqster-core` corre las pruebas del núcleo.

@@ -331,6 +331,12 @@ impl Reqster {
         subs.push(cx.subscribe_in(&url, window, |this, st, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => {
                 let v = st.read(cx).value().to_string();
+                // Un comando cURL pegado de golpe se convierte en la petición
+                // completa. Al escribirlo letra por letra no se toca nada.
+                let pasted = v.len() > this.tab().req.url.len() + 8;
+                if pasted && curl::looks_like_curl(&v) && this.apply_pasted_curl(&v, window, cx) {
+                    return;
+                }
                 let tab = this.tab_mut();
                 tab.req.url = v;
                 tab.req.sync_params_from_url();
@@ -339,7 +345,14 @@ impl Reqster {
                 this.params.update(cx, |e, cx| e.set_rows(&p, window, cx));
                 cx.notify();
             }
-            InputEvent::PressEnter { .. } => this.send(window, cx),
+            InputEvent::PressEnter { .. } => {
+                // Un comando cURL escrito a mano se convierte con Enter en vez
+                // de mandarse como dirección.
+                let v = st.read(cx).value().to_string();
+                if !(curl::looks_like_curl(&v) && this.apply_pasted_curl(&v, window, cx)) {
+                    this.send(window, cx);
+                }
+            }
             _ => {}
         }));
         subs.push(cx.subscribe_in(&side_search, window, |this, _, ev: &InputEvent, window, cx| match ev {
@@ -1431,6 +1444,80 @@ impl Reqster {
                 Err(e) => window.push_notification(format!("No se pudo exportar: {e}"), cx),
             }
         }
+    }
+
+    /// Reemplaza la petición de la pestaña activa por la de un comando cURL
+    /// pegado en la barra de dirección. Conserva el nombre, la descripción y
+    /// los scripts de la pestaña, y ofrece deshacer. Devuelve false si el
+    /// texto no se pudo leer como cURL.
+    pub fn apply_pasted_curl(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.tab().ws_open() {
+            return false;
+        }
+        // Un campo de una línea borra los saltos de línea al pegar, también los
+        // que están dentro del cuerpo. Si el portapapeles tiene el mismo
+        // comando, se lee de ahí para conservar el cuerpo tal como venía.
+        let original = cx
+            .read_from_clipboard()
+            .and_then(|c| c.text())
+            .filter(|c| curl::looks_like_curl(c) && text.contains(c.replace(['\r', '\n'], "").trim()));
+        let source = original.as_deref().unwrap_or(text);
+        let Ok(mut parsed) = curl::from_curl(source) else { return false };
+        let before = self.tab().req.clone();
+        let was_dirty = self.tab().dirty;
+        let uid = self.tab().uid;
+        parsed.id = before.id;
+        parsed.name = before.name.clone();
+        parsed.description = before.description.clone();
+        parsed.scripts = before.scripts.clone();
+        let mut parts = Vec::new();
+        if !parsed.headers.is_empty() {
+            parts.push(format!("{} encabezado{}", parsed.headers.len(), if parsed.headers.len() == 1 { "" } else { "s" }));
+        }
+        if parsed.body.mode != BodyMode::None {
+            parts.push("el cuerpo".to_string());
+        }
+        if !matches!(parsed.auth, Auth::Inherit | Auth::None) {
+            parts.push("la autorización".to_string());
+        }
+        let msg = match parts.len() {
+            0 => format!("cURL convertido: {} {}.", parsed.method.as_str(), parsed.url),
+            1 => format!("cURL convertido: {} con {}.", parsed.method.as_str(), parts[0]),
+            n => format!("cURL convertido: {} con {} y {}.", parsed.method.as_str(), parts[..n - 1].join(", "), parts[n - 1]),
+        };
+        {
+            let t = self.tab_mut();
+            t.req = parsed;
+            t.dirty = true;
+        }
+        self.load_editors(window, cx);
+        let view = cx.entity().downgrade();
+        let note = gpui_kit::component::notification::Notification::new()
+            .message(msg)
+            .action(move |_, _, cx| {
+                let view = view.clone();
+                let before = before.clone();
+                crate::ui::boton("undo-curl")
+                    .label("Deshacer")
+                    .on_click(cx.listener(move |note, _, w, cx| {
+                        let before = before.clone();
+                        let _ = view.update(cx, |this, cx| {
+                            if let Some(ix) = this.tabs.iter().position(|t| t.uid == uid) {
+                                this.tabs[ix].req = before;
+                                this.tabs[ix].dirty = was_dirty;
+                                if this.active == ix {
+                                    this.load_editors(w, cx);
+                                }
+                                cx.notify();
+                            }
+                        });
+                        note.dismiss(w, cx);
+                    }))
+            })
+            .autohide(true);
+        window.push_notification(note, cx);
+        cx.notify();
+        true
     }
 
     // ---------- importar ----------
