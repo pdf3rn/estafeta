@@ -61,7 +61,8 @@ enum Cmd {
     Code {
         /// URL (admite {{variables}})
         url: String,
-        /// Lenguaje: curl, fetch, python, go, rust, httpie o powershell
+        /// Lenguaje: curl, wget, httpie, powershell, fetch, axios, python,
+        /// python-http-client, go, rust, java, kotlin, csharp, php, ruby o swift
         #[arg(short = 'l', long, default_value = "curl")]
         lang: String,
         #[arg(short = 'X', long, default_value = "GET")]

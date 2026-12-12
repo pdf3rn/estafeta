@@ -6,6 +6,8 @@ use crate::model::{ApiKeyLocation, Auth, BodyMode, FormFieldKind, Request};
 use crate::vars::VarScope;
 use base64::Engine;
 
+mod mas;
+
 /// Lenguajes disponibles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lang {
@@ -16,17 +18,35 @@ pub enum Lang {
     RustReqwest,
     Httpie,
     PowerShell,
+    Wget,
+    NodeAxios,
+    PythonHttpClient,
+    PhpCurl,
+    JavaHttpClient,
+    CSharpHttpClient,
+    KotlinOkHttp,
+    SwiftUrlSession,
+    RubyNetHttp,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 7] = [
+    pub const ALL: [Lang; 16] = [
         Lang::Curl,
-        Lang::JsFetch,
-        Lang::PythonRequests,
-        Lang::GoNetHttp,
-        Lang::RustReqwest,
+        Lang::Wget,
         Lang::Httpie,
         Lang::PowerShell,
+        Lang::JsFetch,
+        Lang::NodeAxios,
+        Lang::PythonRequests,
+        Lang::PythonHttpClient,
+        Lang::GoNetHttp,
+        Lang::RustReqwest,
+        Lang::JavaHttpClient,
+        Lang::KotlinOkHttp,
+        Lang::CSharpHttpClient,
+        Lang::PhpCurl,
+        Lang::RubyNetHttp,
+        Lang::SwiftUrlSession,
     ];
 
     pub fn label(self) -> &'static str {
@@ -38,6 +58,15 @@ impl Lang {
             Lang::RustReqwest => "Rust (reqwest)",
             Lang::Httpie => "HTTPie",
             Lang::PowerShell => "PowerShell",
+            Lang::Wget => "wget",
+            Lang::NodeAxios => "Node.js (axios)",
+            Lang::PythonHttpClient => "Python (http.client)",
+            Lang::PhpCurl => "PHP (cURL)",
+            Lang::JavaHttpClient => "Java (HttpClient)",
+            Lang::CSharpHttpClient => "C# (HttpClient)",
+            Lang::KotlinOkHttp => "Kotlin (OkHttp)",
+            Lang::SwiftUrlSession => "Swift (URLSession)",
+            Lang::RubyNetHttp => "Ruby (Net::HTTP)",
         }
     }
 
@@ -51,6 +80,15 @@ impl Lang {
             Lang::RustReqwest => "rust",
             Lang::Httpie => "httpie",
             Lang::PowerShell => "powershell",
+            Lang::Wget => "wget",
+            Lang::NodeAxios => "axios",
+            Lang::PythonHttpClient => "python-http-client",
+            Lang::PhpCurl => "php",
+            Lang::JavaHttpClient => "java",
+            Lang::CSharpHttpClient => "csharp",
+            Lang::KotlinOkHttp => "kotlin",
+            Lang::SwiftUrlSession => "swift",
+            Lang::RubyNetHttp => "ruby",
         }
     }
 
@@ -59,15 +97,38 @@ impl Lang {
         Lang::ALL.into_iter().find(|l| l.id() == s || l.label().to_ascii_lowercase() == s)
     }
 
+    /// Extensión sugerida al guardar el código en un archivo.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Lang::Curl | Lang::Httpie | Lang::Wget => "sh",
+            Lang::PowerShell => "ps1",
+            Lang::JsFetch | Lang::NodeAxios => "js",
+            Lang::PythonRequests | Lang::PythonHttpClient => "py",
+            Lang::GoNetHttp => "go",
+            Lang::RustReqwest => "rs",
+            Lang::PhpCurl => "php",
+            Lang::JavaHttpClient => "java",
+            Lang::CSharpHttpClient => "cs",
+            Lang::KotlinOkHttp => "kt",
+            Lang::SwiftUrlSession => "swift",
+            Lang::RubyNetHttp => "rb",
+        }
+    }
+
     /// Lenguaje para el resaltado del editor.
     pub fn highlight(self) -> &'static str {
         match self {
-            Lang::Curl | Lang::Httpie => "bash",
-            Lang::JsFetch => "javascript",
-            Lang::PythonRequests => "python",
+            Lang::Curl | Lang::Httpie | Lang::Wget | Lang::PowerShell => "bash",
+            Lang::JsFetch | Lang::NodeAxios => "javascript",
+            Lang::PythonRequests | Lang::PythonHttpClient => "python",
             Lang::GoNetHttp => "go",
             Lang::RustReqwest => "rust",
-            Lang::PowerShell => "bash",
+            Lang::PhpCurl => "php",
+            Lang::JavaHttpClient => "java",
+            Lang::CSharpHttpClient => "csharp",
+            Lang::KotlinOkHttp => "kotlin",
+            Lang::SwiftUrlSession => "swift",
+            Lang::RubyNetHttp => "ruby",
         }
     }
 }
@@ -275,6 +336,15 @@ pub fn generate(lang: Lang, req: &Request, auth: &Auth, scope: &VarScope) -> Str
         Lang::RustReqwest => rust(&f),
         Lang::Httpie => httpie(&f),
         Lang::PowerShell => powershell(&f),
+        Lang::Wget => mas::wget(&f),
+        Lang::NodeAxios => mas::axios(&f),
+        Lang::PythonHttpClient => mas::python_http_client(&f),
+        Lang::PhpCurl => mas::php(&f),
+        Lang::JavaHttpClient => mas::java(&f),
+        Lang::CSharpHttpClient => mas::csharp(&f),
+        Lang::KotlinOkHttp => mas::kotlin(&f),
+        Lang::SwiftUrlSession => mas::swift(&f),
+        Lang::RubyNetHttp => mas::ruby(&f),
     }
 }
 
@@ -736,6 +806,71 @@ mod tests {
         assert!(go.contains("\"strings\""));
         let rs = generate(Lang::RustReqwest, &req, &auth, &scope);
         assert!(rs.contains(".body(r#\""));
+    }
+
+    #[test]
+    fn every_language_has_unique_id_and_extension() {
+        let mut ids: Vec<&str> = Lang::ALL.iter().map(|l| l.id()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), Lang::ALL.len());
+        for l in Lang::ALL {
+            assert_eq!(Lang::parse(l.id()), Some(l));
+            assert!(!l.extension().is_empty());
+        }
+    }
+
+    #[test]
+    fn more_languages_shapes() {
+        let (req, auth, scope) = sample();
+        let g = |l| generate(l, &req, &auth, &scope);
+        assert!(g(Lang::Wget).contains("--method POST"));
+        assert!(g(Lang::NodeAxios).contains("method: \"post\""));
+        let hc = g(Lang::PythonHttpClient);
+        assert!(hc.contains("http.client.HTTPSConnection(\"api.test\")"));
+        assert!(hc.contains("\"/users?x=1\""));
+        assert!(g(Lang::PhpCurl).contains("CURLOPT_CUSTOMREQUEST => 'POST'"));
+        assert!(g(Lang::JavaHttpClient).contains(".method(\"POST\", HttpRequest.BodyPublishers.ofString("));
+        assert!(g(Lang::CSharpHttpClient).contains("MediaTypeHeaderValue.Parse(\"application/json\")"));
+        assert!(g(Lang::KotlinOkHttp).contains("toRequestBody(\"application/json\".toMediaType())"));
+        assert!(g(Lang::SwiftUrlSession).contains("request.httpMethod = \"POST\""));
+        assert!(g(Lang::RubyNetHttp).contains("Net::HTTP::Post.new(url)"));
+    }
+
+    #[test]
+    fn multipart_in_new_languages() {
+        let mut req = Request::new(Method::Post, "http://h/up");
+        req.body.mode = BodyMode::FormData;
+        req.body.form_data = vec![
+            crate::model::FormField { key: "nota".into(), value: "hola $x #{y}".into(), kind: FormFieldKind::Text, enabled: true },
+            crate::model::FormField { key: "doc".into(), value: "/tmp/a.pdf".into(), kind: FormFieldKind::File, enabled: true },
+        ];
+        let s = VarScope::new();
+        let a = Auth::None;
+        let kt = generate(Lang::KotlinOkHttp, &req, &a, &s);
+        assert!(kt.contains("hola \\$x"));
+        assert!(kt.contains(".addFormDataPart(\"doc\", \"a.pdf\", File(\"/tmp/a.pdf\")"));
+        let rb = generate(Lang::RubyNetHttp, &req, &a, &s);
+        assert!(rb.contains("\\#{y}"));
+        assert!(rb.contains("File.open(\"/tmp/a.pdf\")"));
+        let java = generate(Lang::JavaHttpClient, &req, &a, &s);
+        assert!(java.contains("Files.readAllBytes(Path.of(\"/tmp/a.pdf\"))"));
+        assert!(java.contains("filename=\\\"a.pdf\\\""));
+        assert!(generate(Lang::PhpCurl, &req, &a, &s).contains("new CURLFile('/tmp/a.pdf', 'application/octet-stream', 'a.pdf')"));
+        assert!(generate(Lang::Wget, &req, &a, &s).starts_with("# wget no arma"));
+    }
+
+    #[test]
+    fn multiline_bodies_stay_readable() {
+        let (req, auth, scope) = sample();
+        let mut req = req;
+        req.body.raw = "{\n  \"a\": \"$x\"\n}".into();
+        let g = |l| generate(l, &req, &auth, &scope);
+        assert!(g(Lang::JavaHttpClient).contains("ofString(\"\"\"\n{\n  \"a\""));
+        assert!(g(Lang::KotlinOkHttp).contains("\"\"\"{\n  \"a\": \"${'$'}x\"\n}\"\"\""));
+        assert!(g(Lang::SwiftUrlSession).contains("\"\"\"\n{\n"));
+        assert!(g(Lang::CSharpHttpClient).contains("@\"{\n  \"\"a\"\""));
+        assert!(g(Lang::RubyNetHttp).contains("<<'BODY'.chomp\n{\n"));
     }
 
     #[test]

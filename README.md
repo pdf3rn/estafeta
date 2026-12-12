@@ -24,9 +24,13 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Autorización: Bearer, Basic, API Key (encabezado o query) y "heredar"
   de la colección o carpeta.
 - Varias pestañas, envío con Ctrl+Enter, cancelar un envío en curso.
-- Copiar como cURL o generar el código de la petición en JavaScript (fetch),
-  Python (requests), Go (net/http), Rust (reqwest), HTTPie y PowerShell, con
-  las variables y la autorización ya puestas.
+- Botón «Código» junto a Guardar (o Ctrl+Shift+C) para generar la petición en
+  16 lenguajes y herramientas: cURL, wget, HTTPie, PowerShell, JavaScript
+  (fetch), Node.js (axios), Python (requests y http.client), Go (net/http),
+  Rust (reqwest), Java (HttpClient), Kotlin (OkHttp), C# (HttpClient), PHP
+  (cURL), Ruby (Net::HTTP) y Swift (URLSession). Sale con las variables y la
+  autorización ya puestas, con colores, y se puede copiar o guardar en un
+  archivo con la extensión que corresponde. La app recuerda el último lenguaje.
 - Colores de sintaxis en el cuerpo según el tipo elegido (JSON, XML, HTML o
   JavaScript) y en las consultas GraphQL.
 - Botón "Dar formato" para el cuerpo en JSON, XML o HTML. En JSON respeta el
@@ -216,6 +220,7 @@ Atajos principales (Cmd en macOS):
 | Ctrl+K | Buscar peticiones |
 | Ctrl+L | Ir a la dirección |
 | Ctrl+Shift+F | Dar formato al cuerpo (JSON, XML o HTML) |
+| Ctrl+Shift+C | Generar código de la petición |
 | Ctrl+, | Ajustes |
 | Ctrl+/ o F1 | Ver todos los atajos |
 
@@ -279,7 +284,8 @@ reqster-cli grpc localhost:50052 demo.v1.Saludos/Sumar \
 reqster-cli sse https://api.ejemplo.com/eventos -w 30 -n 10
 
 # Código para repetir una petición en otro lenguaje
-# (curl, fetch, python, go, rust, httpie o powershell)
+# (curl, wget, httpie, powershell, fetch, axios, python, python-http-client,
+#  go, rust, java, kotlin, csharp, php, ruby o swift)
 reqster-cli code '{{base}}/usuarios' -X POST -d '{"nombre":"Ana"}' \
   -l python -e entorno.json
 

@@ -10,7 +10,7 @@ mod ui_rt;
 
 use app::{
     CloseTab, FocusSearch, FocusUrl, FormatBody, NewTab, NextTab, OpenSettings, PrevTab, ReopenTab, Reqster, SaveRequest,
-    SendRequest, ShowShortcuts,
+    SendRequest, ShowCode, ShowShortcuts,
 };
 use gpui_kit::*;
 
@@ -84,6 +84,8 @@ fn main() {
                 KeyBinding::new("cmd-,", OpenSettings, None),
                 KeyBinding::new("ctrl-shift-f", FormatBody, None),
                 KeyBinding::new("cmd-shift-f", FormatBody, None),
+                KeyBinding::new("ctrl-shift-c", ShowCode, None),
+                KeyBinding::new("cmd-shift-c", ShowCode, None),
             ]);
             let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
             gpui_kit::open_window(

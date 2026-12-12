@@ -23,7 +23,7 @@ actions!(
     reqster,
     [
         SendRequest, SaveRequest, NewTab, CloseTab, ReopenTab, NextTab, PrevTab, FocusSearch, FocusUrl,
-        ShowShortcuts, OpenSettings, FormatBody
+        ShowShortcuts, OpenSettings, FormatBody, ShowCode
     ]
 );
 
@@ -270,6 +270,7 @@ impl Reqster {
         let ws_writable = loaded.writable;
         let startup_notice = loaded.notice;
         let ws = loaded.workspace;
+        let code_lang = codegen::Lang::parse(&ws.settings.code_lang).unwrap_or(codegen::Lang::Curl);
         let rt = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -511,7 +512,7 @@ impl Reqster {
             auth_value,
             resp_body,
             code_view,
-            code_lang: codegen::Lang::Curl,
+            code_lang,
             ws_msg,
             grpc_msg,
             grpc_protos,
@@ -1106,6 +1107,10 @@ impl Reqster {
 
     pub fn set_code_lang(&mut self, lang: codegen::Lang, window: &mut Window, cx: &mut Context<Self>) {
         self.code_lang = lang;
+        if self.ws.settings.code_lang != lang.id() {
+            self.ws.settings.code_lang = lang.id().to_string();
+            self.persist();
+        }
         let code = self.generated_code(lang);
         self.code_view.update(cx, |s, cx| {
             s.set_highlighter(lang.highlight(), cx);
@@ -1118,6 +1123,32 @@ impl Reqster {
         let code = self.generated_code(self.code_lang);
         cx.write_to_clipboard(ClipboardItem::new_string(code));
         window.push_notification(format!("Código en {} copiado.", self.code_lang.label()), cx);
+    }
+
+    /// Guarda el código generado en un archivo con la extensión del lenguaje.
+    pub fn save_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lang = self.code_lang;
+        let code = self.generated_code(lang);
+        let file = if lang == codegen::Lang::JavaHttpClient {
+            // Java pide que el archivo se llame como la clase pública.
+            "Main.java".to_string()
+        } else {
+            let base: String = self
+                .tab()
+                .req
+                .name
+                .chars()
+                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .collect();
+            let base = base.trim_matches('_');
+            format!("{}.{}", if base.is_empty() { "peticion" } else { base }, lang.extension())
+        };
+        if let Some(path) = rfd::FileDialog::new().set_file_name(file).save_file() {
+            match std::fs::write(&path, code) {
+                Ok(_) => window.push_notification(format!("Código guardado en {}", path.display()), cx),
+                Err(e) => window.push_notification(format!("No se pudo guardar: {e}"), cx),
+            }
+        }
     }
 
     /// Cambia entre ver la respuesta con formato y colores o tal cual llegó.

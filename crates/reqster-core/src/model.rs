@@ -817,6 +817,8 @@ pub struct Settings {
     pub max_display_mb: usize,
     /// Mostrar la respuesta con formato y colores (si no, tal cual llegó).
     pub pretty_response: bool,
+    /// Último lenguaje elegido en «Generar código».
+    pub code_lang: String,
 }
 
 impl Default for Settings {
@@ -830,6 +832,7 @@ impl Default for Settings {
             proxy: String::new(),
             max_display_mb: 5,
             pretty_response: true,
+            code_lang: "curl".into(),
         }
     }
 }

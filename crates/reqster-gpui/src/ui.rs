@@ -320,6 +320,11 @@ impl Render for Reqster {
             .on_action(cx.listener(|this, _: &ShowShortcuts, w, cx| this.open_shortcuts_dialog(w, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, w, cx| this.open_settings_dialog(w, cx)))
             .on_action(cx.listener(|this, _: &FormatBody, w, cx| this.format_body(w, cx)))
+            .on_action(cx.listener(|this, _: &ShowCode, w, cx| {
+                if matches!(this.tab().req.kind, RequestKind::Http | RequestKind::Sse) {
+                    this.open_code_dialog(w, cx);
+                }
+            }))
             .child(self.render_topbar(window, cx))
             .child(
                 div().flex_1().min_h_0().child(
@@ -1225,6 +1230,17 @@ impl Reqster {
                             .when_some(method_picker, |d, p| d.child(divider()).child(p)),
                     )
                     .child(action)
+                    .when(matches!(kind, RequestKind::Http | RequestKind::Sse), |d| {
+                        d.child(
+                            crate::ui::boton("code")
+                                .icon(Lucide::CodeXml)
+                                .label("Código")
+                                .outline()
+                                .h(px(38.))
+                                .tooltip("Generar código para tu lenguaje (Ctrl+Shift+C)")
+                                .on_click(cx.listener(|this, _, w, cx| this.open_code_dialog(w, cx))),
+                        )
+                    })
                     .child(
                         crate::ui::boton("save")
                             .icon(Lucide::Save)
@@ -2041,7 +2057,13 @@ impl Reqster {
         window.open_dialog(cx, move |d, _, cx| {
             let Some(this) = view.upgrade() else { return d };
             let selected = this.read(cx).code_lang;
-            let mut langs = v_flex().gap_0p5().w(px(180.)).flex_none();
+            let mut langs = v_flex()
+                .id("code-langs")
+                .gap_0p5()
+                .w(px(200.))
+                .h(px(380.))
+                .flex_none()
+                .overflow_y_scroll();
             for (i, l) in reqster_core::codegen::Lang::ALL.into_iter().enumerate() {
                 let on = selected == l;
                 let v = view.clone();
@@ -2098,6 +2120,14 @@ impl Reqster {
                         .justify_end()
                         .w_full()
                         .child(crate::ui::boton("code-close").label("Cerrar").on_click(|_, w, cx| w.close_dialog(cx)))
+                        .child({
+                            let v = view.clone();
+                            crate::ui::boton("code-save").icon(Lucide::Download).label("Guardar en archivo…").outline().on_click(
+                                move |_, w, cx| {
+                                    let _ = v.update(cx, |this, cx| this.save_code(w, cx));
+                                },
+                            )
+                        })
                         .child(crate::ui::boton("code-copy").icon(IconName::Copy).label("Copiar").primary().on_click(
                             move |_, w, cx| {
                                 let _ = v.update(cx, |this, cx| this.copy_code(w, cx));
