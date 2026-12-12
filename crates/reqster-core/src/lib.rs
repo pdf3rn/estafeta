@@ -3,6 +3,7 @@
 
 pub mod codegen;
 pub mod curl;
+pub mod formato;
 pub mod grpc;
 pub mod http;
 pub mod model;

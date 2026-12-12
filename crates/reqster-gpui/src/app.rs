@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use reqster_core::{
@@ -18,7 +19,16 @@ use uuid::Uuid;
 
 use crate::kv::{KvEditor, KvEvent};
 
-actions!(reqster, [SendRequest, SaveRequest, NewTab, CloseTab]);
+actions!(
+    reqster,
+    [
+        SendRequest, SaveRequest, NewTab, CloseTab, ReopenTab, NextTab, PrevTab, FocusSearch, FocusUrl,
+        ShowShortcuts, OpenSettings, FormatBody
+    ]
+);
+
+/// Acción que corre al apretar Enter en el campo de un diálogo.
+pub type EnterAction = Rc<dyn Fn(&mut Reqster, &mut Window, &mut Context<Reqster>) -> bool>;
 
 pub enum RespState {
     Ok(Box<ResponseData>),
@@ -163,6 +173,12 @@ pub enum EnvTarget {
     CollectionVars(Uuid),
 }
 
+/// Lo último que se borró, para poder deshacerlo.
+pub enum Trashed {
+    Collection { coll: Collection, pos: usize },
+    Item { cid: Uuid, parent: Option<Uuid>, pos: usize, item: Item },
+}
+
 pub struct Reqster {
     pub focus: FocusHandle,
     pub ws: Workspace,
@@ -181,6 +197,12 @@ pub struct Reqster {
     pub resp_section: usize,
     pub side_section: usize,
     pub collapsed: HashSet<Uuid>,
+    /// Búsqueda de la barra lateral.
+    pub side_search: Entity<InputState>,
+    /// Pestañas cerradas, para volver a abrirlas (la última al final).
+    pub closed_tabs: Vec<(Request, Option<Uuid>, bool)>,
+    /// Lo último borrado y las pestañas que quedaron sueltas por eso.
+    pub trash: Option<(Trashed, Vec<Uuid>)>,
 
     // Editores ligados a la pestaña activa
     pub url: Entity<InputState>,
@@ -222,6 +244,7 @@ pub struct Reqster {
     pub dlg_test: Entity<EditorState>,
     pub dlg_rounds: Entity<InputState>,
     pub dlg_data: Entity<InputState>,
+    pub dlg_enter: Option<EnterAction>,
 
     pub runner: Option<Runner>,
     _subs: Vec<Subscription>,
@@ -294,6 +317,7 @@ impl Reqster {
         let grpc_imports = cx.new(|cx| {
             TextareaState::new(window, cx).rows(2).placeholder("Carpetas para los import (una por línea, opcional)")
         });
+        let side_search = input(window, cx, "Buscar peticiones");
         let dlg_name = input(window, cx, "Nombre");
         let dlg_name2 = input(window, cx, "");
         let dlg_text = cx.new(|cx| {
@@ -317,6 +341,21 @@ impl Reqster {
             }
             InputEvent::PressEnter { .. } => this.send(window, cx),
             _ => {}
+        }));
+        subs.push(cx.subscribe_in(&side_search, window, |this, _, ev: &InputEvent, window, cx| match ev {
+            InputEvent::Change => cx.notify(),
+            InputEvent::PressEnter { .. } => this.open_first_match(window, cx),
+            _ => {}
+        }));
+        subs.push(cx.subscribe_in(&dlg_name, window, |this, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                if let Some(f) = this.dlg_enter.clone() {
+                    if f(this, window, cx) {
+                        this.dlg_enter = None;
+                        window.close_dialog(cx);
+                    }
+                }
+            }
         }));
         subs.push(cx.subscribe_in(&params, window, |this, st, _: &KvEvent, window, cx| {
             let rows = st.read(cx).rows(cx);
@@ -441,6 +480,9 @@ impl Reqster {
             resp_section: 0,
             side_section: 0,
             collapsed: HashSet::new(),
+            side_search,
+            closed_tabs: Vec::new(),
+            trash: None,
             url,
             params,
             headers,
@@ -476,6 +518,7 @@ impl Reqster {
             dlg_test,
             dlg_rounds,
             dlg_data,
+            dlg_enter: None,
             runner: None,
             _subs: subs,
         };
@@ -595,11 +638,7 @@ impl Reqster {
             }
         }
         // Reusar una pestaña vacía y sin cambios
-        let reuse = {
-            let t = self.tab();
-            !t.dirty && t.coll.is_none() && t.req.url.is_empty() && t.response.is_none() && !t.sending && !t.ws_open()
-        };
-        if reuse {
+        if self.active_is_blank() {
             let ix = self.active;
             self.tabs[ix] = Tab::new(req, coll);
         } else {
@@ -609,14 +648,23 @@ impl Reqster {
         self.load_editors(window, cx);
     }
 
+    /// Si cerrar la pestaña perdería algo escrito.
+    pub fn tab_needs_save(t: &Tab) -> bool {
+        t.dirty && (t.coll.is_some() || !t.req.url.trim().is_empty())
+    }
+
+    /// Cierra sin preguntar. La pestaña queda en la lista de cerradas.
+    /// La pestaña activa está vacía y sin tocar: se puede reemplazar.
+    fn active_is_blank(&self) -> bool {
+        let t = self.tab();
+        !t.dirty && t.coll.is_none() && t.req.url.is_empty() && t.response.is_none() && !t.sending && !t.ws_open()
+    }
+
     pub fn close_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
         if ix >= self.tabs.len() {
             return;
         }
-        if let Some(job) = self.tabs[ix].job.take() {
-            job.abort();
-        }
-        self.tabs.remove(ix);
+        self.drop_tab(ix);
         if self.tabs.is_empty() {
             self.tabs.push(Tab::new(Request::default(), None));
         }
@@ -624,6 +672,101 @@ impl Reqster {
             self.active = self.active.saturating_sub(1).min(self.tabs.len() - 1);
         }
         self.load_editors(window, cx);
+    }
+
+    fn drop_tab(&mut self, ix: usize) {
+        let mut t = self.tabs.remove(ix);
+        if let Some(job) = t.job.take() {
+            job.abort();
+        }
+        // Cerrar la conexión en vivo, si había.
+        t.ws_tx = None;
+        let empty = t.coll.is_none() && t.req.url.trim().is_empty() && !t.dirty;
+        if !empty {
+            self.closed_tabs.push((t.req, t.coll, t.dirty));
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+        }
+    }
+
+    /// Cierra varias pestañas a la vez, sin preguntar.
+    pub fn close_tabs(&mut self, uids: &[Uuid], window: &mut Window, cx: &mut Context<Self>) {
+        let active_uid = self.tab().uid;
+        let mut ix = self.tabs.len();
+        while ix > 0 {
+            ix -= 1;
+            if uids.contains(&self.tabs[ix].uid) {
+                self.drop_tab(ix);
+            }
+        }
+        if self.tabs.is_empty() {
+            self.tabs.push(Tab::new(Request::default(), None));
+        }
+        self.active = self.tabs.iter().position(|t| t.uid == active_uid).unwrap_or(self.tabs.len() - 1);
+        self.load_editors(window, cx);
+    }
+
+    pub fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((req, coll, dirty)) = self.closed_tabs.pop() else {
+            window.push_notification("No hay pestañas cerradas para volver a abrir.", cx);
+            return;
+        };
+        // Si viene de una colección y sigue ahí abierta, solo se muestra.
+        if coll.is_some() {
+            if let Some(ix) = self.tabs.iter().position(|t| t.coll == coll && t.req.id == req.id) {
+                self.select_tab(ix, window, cx);
+                return;
+            }
+        }
+        let coll = coll.filter(|c| self.ws.collection(*c).is_some_and(|c| c.find(req.id).is_some()));
+        let mut t = Tab::new(req, coll);
+        t.dirty = dirty || coll.is_none();
+        if self.active_is_blank() {
+            let ix = self.active;
+            self.tabs[ix] = t;
+        } else {
+            self.tabs.push(t);
+            self.active = self.tabs.len() - 1;
+        }
+        self.load_editors(window, cx);
+    }
+
+    pub fn duplicate_tab(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(t) = self.tabs.get(ix) else { return };
+        let mut req = t.req.clone();
+        req.id = Uuid::new_v4();
+        req.name = format!("{} (copia)", t.title());
+        let mut nt = Tab::new(req, None);
+        nt.dirty = true;
+        self.tabs.insert(ix + 1, nt);
+        self.active = ix + 1;
+        self.load_editors(window, cx);
+    }
+
+    pub fn cycle_tab(&mut self, step: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.tabs.len() as isize;
+        if n > 1 {
+            let ix = (self.active as isize + step).rem_euclid(n) as usize;
+            self.select_tab(ix, window, cx);
+        }
+    }
+
+    /// Abre la primera petición que coincide con la búsqueda de la barra lateral.
+    pub fn open_first_match(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let q = reqster_core::fold_text(self.side_search.read(cx).value().trim());
+        if q.is_empty() {
+            return;
+        }
+        let found = self.ws.collections.iter().find_map(|c| {
+            c.requests()
+                .into_iter()
+                .find(|(_, r)| reqster_core::request_matches(r, &q))
+                .map(|(_, r)| (c.id, r.clone()))
+        });
+        if let Some((cid, r)) = found {
+            self.open_request(r, Some(cid), window, cx);
+        }
     }
 
     // ---------- edición de la petición ----------
@@ -883,38 +1026,6 @@ impl Reqster {
         self.open_request(req, Some(cid), window, cx);
     }
 
-    /// Borra una carpeta con todo lo que tiene. Las pestañas abiertas de sus
-    /// peticiones quedan como peticiones sueltas, sin perder lo escrito.
-    pub fn delete_folder(&mut self, cid: Uuid, fid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(c) = self.ws.collection_mut(cid) else { return };
-        let Some(Item::Folder(f)) = c.remove(fid) else { return };
-        let mut ids = Vec::new();
-        fn walk(items: &[Item], out: &mut Vec<Uuid>) {
-            for it in items {
-                match it {
-                    Item::Request(r) => out.push(r.id),
-                    Item::Folder(f) => walk(&f.items, out),
-                }
-            }
-        }
-        walk(&f.items, &mut ids);
-        for t in &mut self.tabs {
-            if t.coll == Some(cid) && ids.contains(&t.req.id) {
-                t.coll = None;
-                t.dirty = true;
-            }
-        }
-        self.persist();
-        let n = ids.len();
-        let msg = match n {
-            0 => format!("Carpeta «{}» eliminada.", f.name),
-            1 => format!("Carpeta «{}» eliminada, con 1 petición.", f.name),
-            _ => format!("Carpeta «{}» eliminada, con {n} peticiones.", f.name),
-        };
-        window.push_notification(msg, cx);
-        cx.notify();
-    }
-
     fn finish(&mut self, uid: Uuid, req: Request, outcome: RespState, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(outcome, RespState::Cancelled) {
             let (status, ms) = match &outcome {
@@ -1059,19 +1170,6 @@ impl Reqster {
         cx.notify();
     }
 
-    pub fn delete_collection(&mut self, cid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
-        self.ws.collections.retain(|c| c.id != cid);
-        for t in &mut self.tabs {
-            if t.coll == Some(cid) {
-                t.coll = None;
-                t.dirty = true;
-            }
-        }
-        self.persist();
-        window.push_notification("Colección eliminada.", cx);
-        cx.notify();
-    }
-
     pub fn add_request_to(&mut self, cid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let req = Request::default();
         if let Some(c) = self.ws.collection_mut(cid) {
@@ -1082,31 +1180,246 @@ impl Reqster {
         self.open_request(req, Some(cid), window, cx);
     }
 
-    pub fn delete_item(&mut self, cid: Uuid, id: Uuid, cx: &mut Context<Self>) {
-        if let Some(c) = self.ws.collection_mut(cid) {
-            c.remove(id);
+    // ---------- borrar y deshacer ----------
+
+    /// Ids de todas las peticiones dentro de un ítem.
+    fn request_ids(it: &Item, out: &mut Vec<Uuid>) {
+        match it {
+            Item::Request(r) => out.push(r.id),
+            Item::Folder(f) => f.items.iter().for_each(|i| Self::request_ids(i, out)),
         }
+    }
+
+    /// Deja como sueltas las pestañas de esas peticiones y devuelve cuáles eran.
+    fn detach_tabs(&mut self, cid: Uuid, ids: &[Uuid]) -> Vec<Uuid> {
+        let mut out = Vec::new();
         for t in &mut self.tabs {
-            if t.coll == Some(cid) && t.req.id == id {
+            if t.coll == Some(cid) && (ids.is_empty() || ids.contains(&t.req.id)) {
                 t.coll = None;
+                out.push(t.uid);
             }
         }
+        out
+    }
+
+    pub fn delete_collection(&mut self, cid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pos) = self.ws.collections.iter().position(|c| c.id == cid) else { return };
+        let coll = self.ws.collections.remove(pos);
+        let tabs = self.detach_tabs(cid, &[]);
+        let msg = format!("Colección «{}» eliminada.", coll.name);
+        self.trash = Some((Trashed::Collection { coll, pos }, tabs));
         self.persist();
+        self.notify_deleted(msg, window, cx);
         cx.notify();
     }
 
-    pub fn duplicate_item(&mut self, cid: Uuid, id: Uuid, cx: &mut Context<Self>) {
-        if let Some(c) = self.ws.collection_mut(cid) {
-            if let Some(Item::Request(r)) = c.find(id).cloned() {
-                let mut copy = r.clone();
-                copy.id = Uuid::new_v4();
-                copy.name = format!("{} (copia)", r.name);
-                c.items.push(Item::Request(copy));
+    /// Borra una petición o carpeta con todo lo que tiene. Las pestañas
+    /// abiertas quedan como peticiones sueltas, sin perder lo escrito.
+    pub fn delete_item(&mut self, cid: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.ws.collection_mut(cid) else { return };
+        let Some(parent) = c.parent_of(id) else { return };
+        let Some(list) = c.children_mut(parent) else { return };
+        let Some(pos) = list.iter().position(|i| i.id() == id) else { return };
+        let item = list.remove(pos);
+        let mut ids = Vec::new();
+        Self::request_ids(&item, &mut ids);
+        let tabs = self.detach_tabs(cid, &ids);
+        let msg = match &item {
+            Item::Request(r) => format!("Petición «{}» eliminada.", r.name),
+            Item::Folder(f) => match ids.len() {
+                0 => format!("Carpeta «{}» eliminada.", f.name),
+                1 => format!("Carpeta «{}» eliminada, con 1 petición.", f.name),
+                n => format!("Carpeta «{}» eliminada, con {n} peticiones.", f.name),
+            },
+        };
+        self.trash = Some((Trashed::Item { cid, parent, pos, item }, tabs));
+        self.persist();
+        self.notify_deleted(msg, window, cx);
+        cx.notify();
+    }
+
+    fn notify_deleted(&self, msg: String, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.entity().downgrade();
+        let note = gpui_kit::component::notification::Notification::new()
+            .message(msg)
+            .action(move |_, _, cx| {
+                let view = view.clone();
+                gpui_kit::component::button::Button::new("undo-delete")
+                    .label("Deshacer")
+                    .on_click(cx.listener(move |note, _, w, cx| {
+                        let _ = view.update(cx, |this, cx| this.undo_delete(w, cx));
+                        note.dismiss(w, cx);
+                    }))
+            })
+            .autohide(true);
+        window.push_notification(note, cx);
+    }
+
+    /// Vuelve a poner lo último que se borró, en el mismo lugar.
+    pub fn undo_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((what, tabs)) = self.trash.take() else { return };
+        let name = match &what {
+            Trashed::Collection { coll, .. } => format!("la colección «{}»", coll.name),
+            Trashed::Item { item: Item::Folder(f), .. } => format!("la carpeta «{}»", f.name),
+            Trashed::Item { item, .. } => format!("«{}»", item.name()),
+        };
+        let cid = match what {
+            Trashed::Collection { coll, pos } => {
+                let id = coll.id;
+                let pos = pos.min(self.ws.collections.len());
+                self.ws.collections.insert(pos, coll);
+                id
+            }
+            Trashed::Item { cid, parent, pos, item } => {
+                let Some(c) = self.ws.collection_mut(cid) else {
+                    window.push_notification("La colección ya no existe; no se pudo deshacer.", cx);
+                    return;
+                };
+                let list = match c.children_mut(parent) {
+                    Some(l) => l,
+                    None => &mut c.items,
+                };
+                let pos = pos.min(list.len());
+                list.insert(pos, item);
+                cid
+            }
+        };
+        for t in &mut self.tabs {
+            if tabs.contains(&t.uid) && t.coll.is_none() {
+                t.coll = Some(cid);
             }
         }
         self.persist();
+        window.push_notification(format!("Volvió {name}."), cx);
         cx.notify();
     }
+
+    pub fn duplicate_item(&mut self, cid: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(c) = self.ws.collection_mut(cid) else { return };
+        let Some(Item::Request(r)) = c.find(id).cloned() else { return };
+        let mut copy = r.clone();
+        copy.id = Uuid::new_v4();
+        copy.name = format!("{} (copia)", r.name);
+        c.insert_after(id, Item::Request(copy.clone()));
+        self.persist();
+        self.open_request(copy, Some(cid), window, cx);
+    }
+
+    /// Copia como cURL una petición guardada, sin abrirla.
+    pub fn copy_curl_of(&mut self, cid: Uuid, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Item::Request(req)) = self.ws.collection(cid).and_then(|c| c.find(id)).cloned() else { return };
+        let auth = self.effective_auth(&req, Some(cid));
+        let s = curl::to_curl(&req, &auth, &self.scope(Some(cid)));
+        cx.write_to_clipboard(ClipboardItem::new_string(s));
+        window.push_notification("Comando cURL copiado.", cx);
+    }
+
+    /// Cambia el nombre de una petición guardada y de sus pestañas abiertas.
+    pub fn rename_request(&mut self, cid: Uuid, rid: Uuid, name: String, cx: &mut Context<Self>) {
+        let name = name.trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        if let Some(Item::Request(r)) = self.ws.collection_mut(cid).and_then(|c| c.find_mut(rid)) {
+            r.name = name.clone();
+            self.persist();
+        }
+        for t in &mut self.tabs {
+            if t.coll == Some(cid) && t.req.id == rid {
+                t.req.name = name.clone();
+            }
+        }
+        cx.notify();
+    }
+
+    /// Mueve una petición o carpeta a otra carpeta (o a la raíz de una colección).
+    pub fn move_item(&mut self, cid: Uuid, id: Uuid, to_coll: Uuid, to_folder: Option<Uuid>, window: &mut Window, cx: &mut Context<Self>) {
+        // Una carpeta no puede ir dentro de sí misma.
+        if let Some(dest) = to_folder {
+            if dest == id {
+                return;
+            }
+            if cid == to_coll {
+                if let Some(Item::Folder(f)) = self.ws.collection(cid).and_then(|c| c.find(id)) {
+                    let inner = Collection { items: f.items.clone(), ..Collection::new("") };
+                    if inner.find(dest).is_some() {
+                        window.push_notification("Una carpeta no puede ir dentro de sí misma.", cx);
+                        return;
+                    }
+                }
+            }
+        }
+        let dest_ok = self.ws.collection(to_coll).is_some_and(|c| match to_folder {
+            None => true,
+            Some(f) => matches!(c.find(f), Some(Item::Folder(_))),
+        });
+        let same_place = cid == to_coll && self.ws.collection(cid).and_then(|c| c.parent_of(id)) == Some(to_folder);
+        if !dest_ok || same_place {
+            return;
+        }
+        let Some(item) = self.ws.collection_mut(cid).and_then(|c| c.remove(id)) else { return };
+        let mut ids = Vec::new();
+        fn walk(it: &Item, out: &mut Vec<Uuid>) {
+            match it {
+                Item::Request(r) => out.push(r.id),
+                Item::Folder(f) => f.items.iter().for_each(|i| walk(i, out)),
+            }
+        }
+        walk(&item, &mut ids);
+        let name = item.name().to_string();
+        if let Some(list) = self.ws.collection_mut(to_coll).and_then(|c| c.children_mut(to_folder)) {
+            list.push(item);
+        }
+        for t in &mut self.tabs {
+            if t.coll == Some(cid) && ids.contains(&t.req.id) {
+                t.coll = Some(to_coll);
+            }
+        }
+        self.collapsed.remove(&to_coll);
+        if let Some(f) = to_folder {
+            self.collapsed.remove(&f);
+        }
+        self.persist();
+        let dest = match to_folder {
+            Some(f) => self.ws.collection(to_coll).and_then(|c| c.find(f)).map(|i| i.name().to_string()),
+            None => self.ws.collection(to_coll).map(|c| c.name.clone()),
+        }
+        .unwrap_or_default();
+        window.push_notification(format!("«{name}» movida a «{dest}»."), cx);
+        cx.notify();
+    }
+
+    /// Da formato al cuerpo JSON de la pestaña activa.
+    pub fn format_body(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (mode, target) = {
+            let b = &self.tab().req.body;
+            match b.mode {
+                BodyMode::Raw => (b.mode, b.raw.clone()),
+                BodyMode::GraphQl => (b.mode, b.graphql_variables.clone()),
+                _ => return,
+            }
+        };
+        match reqster_core::formato::pretty_json(&target) {
+            Ok(pretty) => {
+                if pretty == target {
+                    window.push_notification("El JSON ya tiene formato.", cx);
+                    return;
+                }
+                let t = self.tab_mut();
+                t.dirty = true;
+                if mode == BodyMode::Raw {
+                    t.req.body.raw = pretty.clone();
+                    self.raw.update(cx, |s, cx| s.set_value(pretty, window, cx));
+                } else {
+                    t.req.body.graphql_variables = pretty.clone();
+                    self.gql_vars.update(cx, |s, cx| s.set_value(pretty, window, cx));
+                }
+                cx.notify();
+            }
+            Err(e) => window.push_notification(e, cx),
+        }
+    }
+
 
     pub fn export_collection(&mut self, cid: Uuid, window: &mut Window, cx: &mut Context<Self>) {
         let Some(c) = self.ws.collection(cid) else { return };

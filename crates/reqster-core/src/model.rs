@@ -397,6 +397,52 @@ impl Request {
         r
     }
 
+    /// Nombres de las variables `{{...}}` que usa la petición, en el orden
+    /// en que aparecen (sin repetir y sin las dinámicas como `$guid`).
+    pub fn variable_names(&self) -> Vec<String> {
+        let mut texts: Vec<&str> = vec![&self.url];
+        for kv in self.params.iter().chain(&self.headers).chain(&self.body.urlencoded).filter(|k| k.enabled) {
+            texts.push(&kv.key);
+            texts.push(&kv.value);
+        }
+        for f in self.body.form_data.iter().filter(|f| f.enabled) {
+            texts.push(&f.key);
+            texts.push(&f.value);
+        }
+        match self.body.mode {
+            BodyMode::Raw => texts.push(&self.body.raw),
+            BodyMode::GraphQl => {
+                texts.push(&self.body.graphql_query);
+                texts.push(&self.body.graphql_variables);
+            }
+            BodyMode::Binary => texts.push(&self.body.binary_path),
+            _ => {}
+        }
+        match &self.auth {
+            Auth::Bearer { token } => texts.push(token),
+            Auth::Basic { username, password } => {
+                texts.push(username);
+                texts.push(password);
+            }
+            Auth::ApiKey { key, value, .. } => {
+                texts.push(key);
+                texts.push(value);
+            }
+            _ => {}
+        }
+        texts.push(&self.ws.message);
+        texts.push(&self.grpc.message);
+        let mut out: Vec<String> = Vec::new();
+        for t in texts {
+            for n in crate::vars::names_in(t) {
+                if !n.starts_with('$') && !out.contains(&n) {
+                    out.push(n);
+                }
+            }
+        }
+        out
+    }
+
     /// Reconstruye la tabla de params a partir de la URL. Los params
     /// desactivados se conservan al final.
     pub fn sync_params_from_url(&mut self) {
@@ -568,6 +614,65 @@ impl Collection {
             None
         }
         walk(&mut self.items, id)
+    }
+
+    /// Pone `item` justo después del ítem `after`, en la misma carpeta.
+    /// Si `after` no existe, lo agrega al final de la raíz.
+    pub fn insert_after(&mut self, after: Uuid, item: Item) {
+        fn walk(items: &mut Vec<Item>, after: Uuid, item: &mut Option<Item>) {
+            if let Some(pos) = items.iter().position(|i| i.id() == after) {
+                if let Some(it) = item.take() {
+                    items.insert(pos + 1, it);
+                }
+                return;
+            }
+            for it in items.iter_mut() {
+                if item.is_none() {
+                    return;
+                }
+                if let Item::Folder(f) = it {
+                    walk(&mut f.items, after, item);
+                }
+            }
+        }
+        let mut slot = Some(item);
+        walk(&mut self.items, after, &mut slot);
+        if let Some(it) = slot {
+            self.items.push(it);
+        }
+    }
+
+    /// Carpetas de la colección en orden, con su profundidad (0 = raíz).
+    pub fn folders(&self) -> Vec<(Uuid, String, usize)> {
+        fn walk(items: &[Item], depth: usize, out: &mut Vec<(Uuid, String, usize)>) {
+            for it in items {
+                if let Item::Folder(f) = it {
+                    out.push((f.id, f.name.clone(), depth));
+                    walk(&f.items, depth + 1, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.items, 0, &mut out);
+        out
+    }
+
+    /// Id de la carpeta que contiene el ítem (`Some(None)` si está en la raíz).
+    pub fn parent_of(&self, id: Uuid) -> Option<Option<Uuid>> {
+        fn walk(items: &[Item], parent: Option<Uuid>, id: Uuid) -> Option<Option<Uuid>> {
+            for it in items {
+                if it.id() == id {
+                    return Some(parent);
+                }
+                if let Item::Folder(f) = it {
+                    if let Some(p) = walk(&f.items, Some(f.id), id) {
+                        return Some(p);
+                    }
+                }
+            }
+            None
+        }
+        walk(&self.items, None, id)
     }
 
     /// Autenticación que hereda un ítem de sus carpetas y de la colección
@@ -790,9 +895,110 @@ impl Workspace {
     }
 }
 
+/// Busca sin distinguir mayúsculas ni acentos comunes.
+pub fn fold_text(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| c.to_lowercase())
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            c => c,
+        })
+        .collect()
+}
+
+/// Si la petición coincide con la búsqueda (ya pasada por `fold_text`):
+/// por nombre, dirección o método. Todas las palabras tienen que aparecer.
+pub fn request_matches(r: &Request, q: &str) -> bool {
+    let hay = fold_text(&format!("{} {} {} {}", r.name, r.url, r.method.as_str(), r.kind.label()));
+    q.split_whitespace().all(|w| hay.contains(w))
+}
+
+/// Copia del árbol con solo lo que coincide. Una carpeta cuyo nombre
+/// coincide se queda entera; si no, se queda con los hijos que coinciden.
+pub fn filter_items(items: &[Item], q: &str) -> Vec<Item> {
+    let mut out = Vec::new();
+    for it in items {
+        match it {
+            Item::Request(r) => {
+                if request_matches(r, q) {
+                    out.push(it.clone());
+                }
+            }
+            Item::Folder(f) => {
+                let name = fold_text(&f.name);
+                if q.split_whitespace().all(|w| name.contains(w)) {
+                    out.push(it.clone());
+                    continue;
+                }
+                let kids = filter_items(&f.items, q);
+                if !kids.is_empty() {
+                    let mut g = f.clone();
+                    g.items = kids;
+                    out.push(Item::Folder(g));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Cuántas peticiones hay en el árbol.
+pub fn count_requests(items: &[Item]) -> usize {
+    items
+        .iter()
+        .map(|it| match it {
+            Item::Request(_) => 1,
+            Item::Folder(f) => count_requests(&f.items),
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod kind_tests {
     use super::*;
+
+    #[test]
+    fn search_keeps_matching_branches() {
+        let mut a = Request::new(Method::Get, "http://x/usuarios");
+        a.name = "Listar usuarios".into();
+        let mut b = Request::new(Method::Post, "http://x/pedidos");
+        b.name = "Crear pedido".into();
+        let mut f = Folder::new("Errores");
+        f.items.push(Item::Request(b.clone()));
+        let items = vec![Item::Request(a.clone()), Item::Folder(f)];
+        let q = fold_text("PEDIDO");
+        let out = filter_items(&items, &q);
+        assert_eq!(out.len(), 1);
+        assert_eq!(count_requests(&out), 1);
+        // por nombre de carpeta queda entera, y sin acentos
+        assert_eq!(count_requests(&filter_items(&items, &fold_text("errores"))), 1);
+        assert_eq!(count_requests(&filter_items(&items, &fold_text("post crear"))), 1);
+        assert_eq!(count_requests(&filter_items(&items, &fold_text("lístar"))), 1);
+        assert!(filter_items(&items, &fold_text("nada")).is_empty());
+    }
+
+    #[test]
+    fn insert_after_stays_in_folder() {
+        let r = Request::new(Method::Get, "http://a");
+        let mut f = Folder::new("f");
+        let fid = f.id;
+        f.items.push(Item::Request(r.clone()));
+        let mut c = Collection::new("c");
+        c.items.push(Item::Folder(f));
+        let copy = Request::new(Method::Get, "http://b");
+        let cid = copy.id;
+        c.insert_after(r.id, Item::Request(copy));
+        assert_eq!(c.parent_of(cid), Some(Some(fid)));
+        assert_eq!(c.folders().len(), 1);
+        let other = Request::new(Method::Get, "http://c");
+        let oid = other.id;
+        c.insert_after(Uuid::new_v4(), Item::Request(other));
+        assert_eq!(c.parent_of(oid), Some(None));
+    }
 
     #[test]
     fn repeated_ids_are_replaced() {

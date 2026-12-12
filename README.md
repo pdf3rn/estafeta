@@ -27,6 +27,30 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 - Copiar como cURL o generar el código de la petición en JavaScript (fetch),
   Python (requests), Go (net/http), Rust (reqwest), HTTPie y PowerShell, con
   las variables y la autorización ya puestas.
+- Botón "Dar formato" para el JSON del cuerpo: respeta el orden de las
+  claves y las variables sueltas como `"id": {{id}}`, y si hay un error dice
+  en qué línea está y qué falta.
+
+**Comodidad**
+- Buscador en la barra lateral (Ctrl+K): filtra por nombre, dirección o
+  método, sin importar mayúsculas ni acentos. Enter abre el primer resultado.
+- Menú con clic derecho en cada petición: abrir, renombrar, duplicar, copiar
+  como cURL, mover a otra carpeta o colección y eliminar. Doble clic para
+  renombrar colecciones, carpetas y peticiones.
+- Antes de eliminar una colección, carpeta o petición se pide confirmación,
+  y el aviso que aparece después tiene un botón para deshacerlo.
+- Pestañas: punto naranja si hay cambios sin guardar, aviso al cerrar una
+  con cambios, clic del medio para cerrar, menú para cerrar las demás o las
+  de la derecha, duplicar una pestaña y volver a abrir la última cerrada
+  (Ctrl+Shift+T).
+- Botón del ojo arriba a la derecha: muestra las variables que usa la
+  petición, con su valor y de dónde sale (entorno, colección o globales), y
+  marca las que no tienen valor.
+- Ayuda con todos los atajos de teclado (Ctrl+/ o el botón del teclado).
+
+![Mover una petición](docs/captura-mover-peticion.png)
+
+![Atajos de teclado](docs/captura-atajos.png)
 
 ![Generar código](docs/captura-generar-codigo.png)
 
@@ -160,8 +184,20 @@ PNG de 16 a 512 px y un `.ico` para Windows.
 ./target/release/reqster
 ```
 
-Atajos: Ctrl+Enter envía, Ctrl+S guarda, Ctrl+T abre pestaña, Ctrl+W la
-cierra (Cmd en macOS).
+Atajos principales (Cmd en macOS):
+
+| Teclas | Qué hace |
+|---|---|
+| Ctrl+Enter | Enviar la petición |
+| Ctrl+S | Guardar |
+| Ctrl+T / Ctrl+W | Abrir / cerrar pestaña |
+| Ctrl+Shift+T | Volver a abrir la última pestaña cerrada |
+| Ctrl+Tab / Ctrl+Shift+Tab | Pestaña siguiente / anterior |
+| Ctrl+K | Buscar peticiones |
+| Ctrl+L | Ir a la dirección |
+| Ctrl+Shift+F | Dar formato al JSON del cuerpo |
+| Ctrl+, | Ajustes |
+| Ctrl+/ o F1 | Ver todos los atajos |
 
 Los datos (colecciones, entornos, historial, ajustes) se guardan en un solo
 archivo `workspace.json`:
@@ -240,7 +276,8 @@ un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de 
 ```
 crates/
   reqster-core   modelo, variables, cliente HTTP, WebSocket, SSE, gRPC, scripts,
-                 generar código, importar y exportar, cURL, guardado y respaldos
+                 generar código, formato de JSON, búsqueda, importar y exportar,
+                 cURL, guardado y respaldos
   reqster-gpui   aplicación de escritorio (GPUI)
   reqster-cli    herramienta de terminal
 packaging/linux   archivo .desktop e instalador con el ícono
@@ -263,6 +300,7 @@ Inter se distribuye con la licencia SIL Open Font License 1.1, incluida en
 - `require` de bibliotecas dentro de los scripts.
 - Socket.IO.
 - Elegir certificados de cliente (TLS mutuo) para gRPC y WebSocket.
-- Mover y reordenar peticiones arrastrando en el árbol.
+- Reordenar peticiones arrastrando en el árbol (por ahora se mueven con el
+  menú "Mover a").
 - Editar la autorización de una carpeta desde la app.
 - Sincronización entre equipos.

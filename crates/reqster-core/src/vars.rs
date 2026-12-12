@@ -124,6 +124,26 @@ impl VarScope {
     }
 }
 
+/// Nombres `{{...}}` que aparecen en un texto, sin resolver nada.
+pub fn names_in(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = input;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        match after.find("}}") {
+            Some(end) => {
+                let n = after[..end].trim().to_string();
+                if !n.is_empty() && !out.contains(&n) {
+                    out.push(n);
+                }
+                rest = &after[end + 2..];
+            }
+            None => break,
+        }
+    }
+    out
+}
+
 fn dynamic(name: &str) -> Option<String> {
     let now = chrono::Utc::now();
     Some(match name {

@@ -5,9 +5,13 @@ mod kv;
 mod palette;
 mod realtime;
 mod ui;
+mod ui_help;
 mod ui_rt;
 
-use app::{CloseTab, Reqster, NewTab, SaveRequest, SendRequest};
+use app::{
+    CloseTab, FocusSearch, FocusUrl, FormatBody, NewTab, NextTab, OpenSettings, PrevTab, ReopenTab, Reqster, SaveRequest,
+    SendRequest, ShowShortcuts,
+};
 use gpui_kit::*;
 
 // Íconos de Lucide que no vienen en el juego básico de gpui-kit.
@@ -15,7 +19,7 @@ gpui_kit::assets::icon_assets!(ExtraIcons, [
     SendHorizontal, Import, FolderPlus, Earth, FlaskConical, Variable, CodeXml,
     Library, Clock, SlidersHorizontal, KeyRound, List, ListEnd, Braces, Cookie, FileOutput, FileCode, FileUp,
     Zap, Save, Trash, Pencil, CopyPlus, Download, Plug, Unplug, MessageSquare, MessagesSquare,
-    BookmarkPlus, WandSparkles, Eraser, Radio
+    BookmarkPlus, WandSparkles, Eraser, Radio, Keyboard, FolderInput, Terminal, ExternalLink, RotateCcw
 ]);
 
 /// Íconos básicos más los que agrega Reqster.
@@ -63,6 +67,23 @@ fn main() {
                 KeyBinding::new("cmd-t", NewTab, None),
                 KeyBinding::new("ctrl-w", CloseTab, None),
                 KeyBinding::new("cmd-w", CloseTab, None),
+                KeyBinding::new("ctrl-shift-t", ReopenTab, None),
+                KeyBinding::new("cmd-shift-t", ReopenTab, None),
+                KeyBinding::new("ctrl-tab", NextTab, None),
+                KeyBinding::new("ctrl-shift-tab", PrevTab, None),
+                KeyBinding::new("ctrl-pagedown", NextTab, None),
+                KeyBinding::new("ctrl-pageup", PrevTab, None),
+                KeyBinding::new("ctrl-k", FocusSearch, None),
+                KeyBinding::new("cmd-k", FocusSearch, None),
+                KeyBinding::new("ctrl-l", FocusUrl, None),
+                KeyBinding::new("cmd-l", FocusUrl, None),
+                KeyBinding::new("ctrl-/", ShowShortcuts, None),
+                KeyBinding::new("cmd-/", ShowShortcuts, None),
+                KeyBinding::new("f1", ShowShortcuts, None),
+                KeyBinding::new("ctrl-,", OpenSettings, None),
+                KeyBinding::new("cmd-,", OpenSettings, None),
+                KeyBinding::new("ctrl-shift-f", FormatBody, None),
+                KeyBinding::new("cmd-shift-f", FormatBody, None),
             ]);
             let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
             gpui_kit::open_window(
