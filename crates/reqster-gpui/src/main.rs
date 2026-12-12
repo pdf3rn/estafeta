@@ -1,6 +1,7 @@
 //! Reqster: cliente de APIs de escritorio hecho con GPUI (aceleración por GPU).
 
 mod app;
+mod espacios_ui;
 mod kv;
 mod palette;
 mod realtime;
@@ -19,7 +20,8 @@ gpui_kit::assets::icon_assets!(ExtraIcons, [
     SendHorizontal, Import, FolderPlus, Earth, FlaskConical, Variable, CodeXml,
     Library, Clock, SlidersHorizontal, KeyRound, List, ListEnd, Braces, Cookie, FileOutput, FileCode, FileUp,
     Zap, Save, Trash, Pencil, CopyPlus, Download, Plug, Unplug, MessageSquare, MessagesSquare,
-    BookmarkPlus, WandSparkles, Lock, LockOpen, Eraser, Radio, Keyboard, FolderInput, Terminal, ExternalLink, RotateCcw
+    BookmarkPlus, WandSparkles, Lock, LockOpen, Eraser, Radio, Keyboard, FolderInput, Terminal, ExternalLink, RotateCcw,
+    Layers, GitBranch, Cloud, CloudOff, CloudCheck, RefreshCw, Unlink
 ]);
 
 /// Íconos básicos más los que agrega Reqster.

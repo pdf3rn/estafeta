@@ -30,8 +30,9 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".reqster"))
 }
 
+/// Archivo del espacio de trabajo activo («Personal» si no hay otro).
 pub fn workspace_path() -> PathBuf {
-    data_dir().join("workspace.json")
+    crate::espacios::load_index().active().workspace_file()
 }
 
 /// Carpeta de respaldos junto al archivo del espacio de trabajo.

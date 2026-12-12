@@ -37,7 +37,7 @@ pub fn prepare(
     scope: &VarScope,
     settings: &Settings,
 ) -> Result<WsTarget, HttpError> {
-    let raw = scope.resolve(req.url.trim());
+    let raw = scope.resolve(req.url_with_path_vars().trim());
     if raw.is_empty() {
         return Err(HttpError::InvalidUrl("la URL está vacía".into()));
     }

@@ -366,7 +366,11 @@ impl Reqster {
                     )
                     .child(div().font_weight(FontWeight::SEMIBOLD).text_base().child("Reqster")),
             )
-            .child(div().w(px(20.)))
+            .child(div().w(px(10.)))
+            .child(div().w(px(1.)).h(px(18.)).bg(cx.theme().border))
+            .child(div().w(px(6.)))
+            .child(self.render_space_switcher(cx))
+            .child(div().w(px(10.)))
             .child(
                 crate::ui::boton("top-import")
                     .icon(Lucide::Import)
@@ -1298,12 +1302,35 @@ impl Reqster {
 
     fn render_http_editor(&mut self, _: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let req = &self.tab().req;
-        let n_params = req.params.len();
+        let n_params = req.params.len() + req.path_vars.len();
+        let has_path_vars = !req.path_vars.is_empty();
         let n_headers = req.headers.len();
         let count = |label: &str, n: usize| if n > 0 { format!("{label} ({n})") } else { label.to_string() };
         let body_label = if req.body.mode == BodyMode::None { "Cuerpo".to_string() } else { format!("Cuerpo · {}", req.body.mode.label()) };
         let n_scripts = [&req.scripts.pre_request, &req.scripts.tests].iter().filter(|s| !s.trim().is_empty()).count();
         let content: AnyElement = match self.req_section {
+            0 if has_path_vars => {
+                let muted = cx.theme().muted_foreground;
+                v_flex()
+                    .gap_2()
+                    .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(muted).child("Parámetros de la query"))
+                    .child(self.params.clone())
+                    .child(
+                        h_flex()
+                            .pt_3()
+                            .gap_2()
+                            .items_baseline()
+                            .child(div().text_xs().font_weight(FontWeight::MEDIUM).text_color(muted).child("Variables de ruta"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("Salen de la URL: cada /:nombre se reemplaza por su valor al enviar."),
+                            ),
+                    )
+                    .child(self.path_vars.clone())
+                    .into_any_element()
+            }
             0 => self.params.clone().into_any_element(),
             1 => self.render_auth(cx).into_any_element(),
             2 => self.headers.clone().into_any_element(),
@@ -1945,7 +1972,7 @@ pub enum NameDialog {
     RenameItem(Uuid, Uuid),
 }
 
-fn footer(view: &WeakEntity<Reqster>, ok: &'static str, f: impl Fn(&mut Reqster, &mut Window, &mut Context<Reqster>) -> bool + 'static) -> impl IntoElement {
+pub(crate) fn footer(view: &WeakEntity<Reqster>, ok: &'static str, f: impl Fn(&mut Reqster, &mut Window, &mut Context<Reqster>) -> bool + 'static) -> impl IntoElement {
     let view = view.clone();
     h_flex()
         .gap_2()

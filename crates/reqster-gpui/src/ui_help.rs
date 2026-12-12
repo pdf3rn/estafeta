@@ -59,7 +59,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
 ];
 
 /// Abre un aviso con Cancelar y un botón rojo que hace `f`.
-fn confirm_danger(
+pub(crate) fn confirm_danger(
     view: WeakEntity<Reqster>,
     window: &mut Window,
     cx: &mut App,

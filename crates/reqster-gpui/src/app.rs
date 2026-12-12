@@ -207,6 +207,7 @@ pub struct Reqster {
     // Editores ligados a la pestaña activa
     pub url: Entity<InputState>,
     pub params: Entity<KvEditor>,
+    pub path_vars: Entity<KvEditor>,
     pub headers: Entity<KvEditor>,
     pub raw: Entity<EditorState>,
     pub form: Entity<KvEditor>,
@@ -247,6 +248,11 @@ pub struct Reqster {
     pub dlg_enter: Option<EnterAction>,
 
     pub runner: Option<Runner>,
+    /// Espacios de trabajo y el activo.
+    pub espacios: reqster_core::espacios::Indice,
+    /// Cuándo se guardó el último cambio (para esperar antes de sincronizar).
+    pub changed_at: std::cell::Cell<std::time::Instant>,
+    pub sync: crate::espacios_ui::SyncUi,
     _subs: Vec<Subscription>,
 }
 
@@ -262,7 +268,10 @@ fn editor(window: &mut Window, cx: &mut App, lang: &str) -> Entity<EditorState> 
 
 impl Reqster {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let ws_path = store::workspace_path();
+        let espacios = reqster_core::espacios::load_index();
+        // Guarda la lista la primera vez, así «Personal» conserva su id.
+        let _ = reqster_core::espacios::save_index(&espacios);
+        let ws_path = espacios.active().workspace_file();
         let loaded = store::load_or_recover(&ws_path);
         if let Some(n) = &loaded.notice {
             eprintln!("{n}");
@@ -287,6 +296,7 @@ impl Reqster {
 
         let url = input(window, cx, "https://api.ejemplo.com/recurso o {{base_url}}/ruta");
         let params = cx.new(|cx| KvEditor::new("params", "Clave", "Valor", window, cx));
+        let path_vars = cx.new(|cx| KvEditor::new("path-vars", "Variable", "Valor", window, cx).fixed_keys());
         let headers = cx.new(|cx| KvEditor::new("headers", "Encabezado", "Valor", window, cx));
         let form = cx.new(|cx| KvEditor::new("form", "Campo", "Valor (@ruta para archivo)", window, cx));
         let raw = editor(window, cx, "json");
@@ -341,9 +351,14 @@ impl Reqster {
                 let tab = this.tab_mut();
                 tab.req.url = v;
                 tab.req.sync_params_from_url();
+                let names_changed = tab.req.sync_path_vars_from_url();
                 tab.dirty = true;
                 let p = tab.req.params.clone();
+                let pv = tab.req.path_vars.clone();
                 this.params.update(cx, |e, cx| e.set_rows(&p, window, cx));
+                if names_changed {
+                    this.path_vars.update(cx, |e, cx| e.set_rows(&pv, window, cx));
+                }
                 cx.notify();
             }
             InputEvent::PressEnter { .. } => {
@@ -379,6 +394,13 @@ impl Reqster {
             tab.dirty = true;
             let u = tab.req.url.clone();
             this.url.update(cx, |s, cx| s.set_value(u, window, cx));
+            cx.notify();
+        }));
+        subs.push(cx.subscribe(&path_vars, |this, st, _: &KvEvent, cx| {
+            let rows = st.read(cx).rows(cx);
+            let tab = this.tab_mut();
+            tab.req.path_vars = rows;
+            tab.dirty = true;
             cx.notify();
         }));
         subs.push(cx.subscribe(&headers, |this, st, _: &KvEvent, cx| {
@@ -499,6 +521,7 @@ impl Reqster {
             trash: None,
             url,
             params,
+            path_vars,
             headers,
             raw,
             form,
@@ -534,9 +557,13 @@ impl Reqster {
             dlg_data,
             dlg_enter: None,
             runner: None,
+            espacios,
+            changed_at: std::cell::Cell::new(std::time::Instant::now()),
+            sync: Default::default(),
             _subs: subs,
         };
         this.load_editors(window, cx);
+        this.start_sync_ticker(window, cx);
         this
     }
 
@@ -553,6 +580,7 @@ impl Reqster {
         if !self.ws_writable {
             return;
         }
+        self.changed_at.set(std::time::Instant::now());
         if let Err(e) = store::save(&self.ws_path, &self.ws) {
             eprintln!("no se pudo guardar el espacio de trabajo: {e}");
         }
@@ -560,9 +588,12 @@ impl Reqster {
 
     /// Copia la petición de la pestaña activa a los editores (sin disparar eventos).
     pub fn load_editors(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Peticiones guardadas antes de que existieran las variables de ruta.
+        self.tab_mut().req.sync_path_vars_from_url();
         let req = self.tab().req.clone();
         self.url.update(cx, |s, cx| s.set_value(req.url.clone(), window, cx));
         self.params.update(cx, |e, cx| e.set_rows(&req.params, window, cx));
+        self.path_vars.update(cx, |e, cx| e.set_rows(&req.path_vars, window, cx));
         self.headers.update(cx, |e, cx| e.set_rows(&req.headers, window, cx));
         self.load_body_editors(window, cx);
         self.load_auth_editors(window, cx);

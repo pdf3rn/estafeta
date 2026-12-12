@@ -348,6 +348,10 @@ pub struct Request {
     pub url: String,
     #[serde(default)]
     pub params: Vec<KeyValue>,
+    /// Valores de las variables de ruta (`/usuarios/:id`), en el orden en que
+    /// aparecen en la URL.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path_vars: Vec<KeyValue>,
     #[serde(default)]
     pub headers: Vec<KeyValue>,
     #[serde(default)]
@@ -392,6 +396,7 @@ impl Default for Request {
             method: Method::Get,
             url: String::new(),
             params: Vec::new(),
+            path_vars: Vec::new(),
             headers: Vec::new(),
             auth: Auth::Inherit,
             body: Body::default(),
@@ -475,6 +480,32 @@ impl Request {
         }
         new.extend(disabled);
         self.params = new;
+    }
+
+    /// Deja una variable de ruta por cada `/:nombre` de la URL, conservando
+    /// los valores y descripciones que ya tenían. Devuelve si cambió la lista
+    /// de nombres.
+    pub fn sync_path_vars_from_url(&mut self) -> bool {
+        let names = crate::urlparts::path_var_names(&self.url);
+        let changed = names.len() != self.path_vars.len()
+            || names.iter().zip(&self.path_vars).any(|(n, v)| *n != v.key);
+        if changed {
+            let old = std::mem::take(&mut self.path_vars);
+            self.path_vars = names
+                .into_iter()
+                .map(|n| match old.iter().find(|v| v.key == n) {
+                    Some(v) => KeyValue { enabled: true, ..v.clone() },
+                    None => KeyValue::new(&n, ""),
+                })
+                .collect();
+        }
+        changed
+    }
+
+    /// URL con las variables de ruta ya puestas (las `{{variables}}` siguen
+    /// sin resolver).
+    pub fn url_with_path_vars(&self) -> String {
+        crate::urlparts::apply_path_vars(&self.url, &self.path_vars)
     }
 
     /// Reescribe la query de la URL a partir de los params activos.

@@ -13,7 +13,7 @@ pub fn to_curl(req: &Request, auth: &Auth, scope: &VarScope) -> String {
     if req.method != Method::Get {
         parts.push(format!("-X {}", req.method));
     }
-    let mut url = scope.resolve(&req.url);
+    let mut url = scope.resolve(&req.url_with_path_vars());
     if let Auth::ApiKey { key, value, location: ApiKeyLocation::Query } = auth {
         let sep = if url.contains('?') { '&' } else { '?' };
         url = format!("{url}{sep}{}={}", scope.resolve(key), scope.resolve(value));

@@ -51,6 +51,72 @@ pub fn join_query(base: &str, params: &[KeyValue]) -> String {
     }
 }
 
+/// Fin del tramo de ruta: antes de la query o del fragmento.
+fn path_end(url: &str) -> usize {
+    url.find(['?', '#']).unwrap_or(url.len())
+}
+
+fn is_var_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+}
+
+/// Posiciones de las variables de ruta (`/:id`): (inicio del `:`, fin, nombre).
+fn path_var_spans(url: &str) -> Vec<(usize, usize, String)> {
+    let end = path_end(url);
+    let path = &url[..end];
+    let mut out = Vec::new();
+    let bytes = path.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b'/' && bytes[i + 1] == b':' {
+            let start = i + 1;
+            let name: String = path[start + 1..].chars().take_while(|c| is_var_char(*c)).collect();
+            let stop = start + 1 + name.len();
+            // Solo si el nombre ocupa el tramo entero (o lo sigue una extensión).
+            let next = path[stop..].chars().next();
+            if !name.is_empty() && matches!(next, None | Some('/') | Some('.') | Some(';')) {
+                out.push((start, stop, name));
+            }
+            i = stop.max(i + 1);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+/// Nombres de las variables de ruta en orden, sin repetir.
+pub fn path_var_names(url: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (_, _, n) in path_var_spans(url) {
+        if !names.contains(&n) {
+            names.push(n);
+        }
+    }
+    names
+}
+
+/// Reemplaza cada `/:nombre` por su valor. Las que no tienen valor quedan
+/// como están, igual que hace el servidor al recibir la ruta tal cual.
+pub fn apply_path_vars(url: &str, vars: &[KeyValue]) -> String {
+    let spans = path_var_spans(url);
+    if spans.is_empty() {
+        return url.to_string();
+    }
+    let mut out = String::with_capacity(url.len());
+    let mut last = 0;
+    for (start, stop, name) in spans {
+        let value = vars.iter().find(|v| v.enabled && v.key == name && !v.value.is_empty());
+        if let Some(v) = value {
+            out.push_str(&url[last..start]);
+            out.push_str(&v.value);
+            last = stop;
+        }
+    }
+    out.push_str(&url[last..]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +135,17 @@ mod tests {
         let (b, p) = split_query("https://x.io");
         assert_eq!(b, "https://x.io");
         assert!(p.is_empty());
+    }
+
+    #[test]
+    fn path_variables() {
+        let url = "{{base}}/users/:id/posts/:post_id.json?x=:no#:tampoco";
+        assert_eq!(path_var_names(url), vec!["id", "post_id"]);
+        assert_eq!(path_var_names("http://localhost:8080/a/:x"), vec!["x"]);
+        assert!(path_var_names("http://[::1]:80/a:b/c").is_empty());
+        let vars = vec![KeyValue::new("id", "42"), KeyValue::new("post_id", "{{p}}")];
+        assert_eq!(apply_path_vars(url, &vars), "{{base}}/users/42/posts/{{p}}.json?x=:no#:tampoco");
+        // Sin valor, queda como está.
+        assert_eq!(apply_path_vars("/a/:id/:otra", &vars[..1]), "/a/42/:otra");
     }
 }

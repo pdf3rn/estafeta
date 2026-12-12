@@ -37,6 +37,9 @@ pub struct KvEditor {
     rows: Vec<Row>,
     /// Tabla de variables: buscador, secretas, contador y avisos.
     variables: bool,
+    /// Las claves vienen de otro lado (la URL): no se editan, no se agregan
+    /// ni se quitan filas.
+    fixed_keys: bool,
     search: Option<Entity<InputState>>,
     /// Texto de la edición en bloque, cuando está abierta.
     bulk: Option<Entity<TextareaState>>,
@@ -62,6 +65,7 @@ impl KvEditor {
             value_ph: SharedString::from(value_ph.to_string()),
             rows: Vec::new(),
             variables: false,
+            fixed_keys: false,
             search: None,
             bulk: None,
             bulk_base: Vec::new(),
@@ -69,6 +73,13 @@ impl KvEditor {
         };
         this.push_row(None, window, cx);
         this
+    }
+
+    /// Claves fijas: solo se editan los valores.
+    pub fn fixed_keys(mut self) -> Self {
+        self.fixed_keys = true;
+        self.rows.clear();
+        self
     }
 
     /// Modo variables: buscador, valores secretos, contador y avisos.
@@ -118,7 +129,7 @@ impl KvEditor {
     }
 
     fn edited(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let needs_blank = self.rows.last().map(|r| !Self::row_blank(r, cx)).unwrap_or(true);
+        let needs_blank = !self.fixed_keys && self.rows.last().map(|r| !Self::row_blank(r, cx)).unwrap_or(true);
         if needs_blank {
             self.push_row(None, window, cx);
         }
@@ -131,7 +142,9 @@ impl KvEditor {
         for kv in kvs {
             self.push_row(Some(kv), window, cx);
         }
-        self.push_row(None, window, cx);
+        if !self.fixed_keys {
+            self.push_row(None, window, cx);
+        }
     }
 
     /// Reemplaza el contenido sin emitir eventos. Si está abierta la edición
@@ -248,7 +261,8 @@ impl KvEditor {
 
 impl Render for KvEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let last = self.rows.len().saturating_sub(1);
+        let fixed = self.fixed_keys;
+        let last = if fixed { usize::MAX } else { self.rows.len().saturating_sub(1) };
         let muted = cx.theme().muted_foreground;
         let variables = self.variables;
         let id = self.id.clone();
@@ -285,7 +299,7 @@ impl Render for KvEditor {
                 .map(|s| s.read(cx).value().trim().to_lowercase())
                 .unwrap_or_default();
             let mut value_head = h_flex().flex_1().child(div().flex_1().child(self.value_ph.clone()));
-            if !variables {
+            if !variables && !fixed {
                 value_head = value_head.child(self.bulk_toggle_button(cx));
             }
             let header = h_flex()
@@ -320,19 +334,22 @@ impl Render for KvEditor {
                     h_flex()
                         .gap_2()
                         .w_full()
-                        .child(
-                            Checkbox::new(SharedString::from(format!("{id}-on-{ix}")))
-                                .cursor_pointer()
-                                .checked(enabled)
-                                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
-                                    if let Some(r) = this.rows.get_mut(ix) {
-                                        r.enabled = *checked;
-                                    }
-                                    cx.emit(KvEvent::Changed);
-                                    cx.notify();
-                                })),
-                        )
-                        .child(div().flex_1().child(Input::new(&row.key).small()))
+                        .when(fixed, |d| d.child(div().w(px(20.))))
+                        .when(!fixed, |d| {
+                            d.child(
+                                Checkbox::new(SharedString::from(format!("{id}-on-{ix}")))
+                                    .cursor_pointer()
+                                    .checked(enabled)
+                                    .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                        if let Some(r) = this.rows.get_mut(ix) {
+                                            r.enabled = *checked;
+                                        }
+                                        cx.emit(KvEvent::Changed);
+                                        cx.notify();
+                                    })),
+                            )
+                        })
+                        .child(div().flex_1().child(Input::new(&row.key).small().disabled(fixed)))
                         .child(div().flex_1().child(Input::new(&row.value).small().when(secret, |i| i.mask_toggle())))
                         .when(variables, |d| {
                             d.child(div().w(px(24.)).when(ix != last, |d| {
@@ -351,7 +368,7 @@ impl Render for KvEditor {
                                 )
                             }))
                         })
-                        .child(div().w(px(24.)).when(ix != last, |d| {
+                        .child(div().w(px(24.)).when(ix != last && !fixed, |d| {
                             d.child(
                                 crate::ui::boton(SharedString::from(format!("{id}-del-{ix}")))
                                     .icon(IconName::Close)

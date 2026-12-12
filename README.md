@@ -18,6 +18,9 @@ Con el tema claro (se cambia con el botón de sol o luna arriba a la derecha):
 **Peticiones**
 - Métodos GET, POST, PUT, PATCH, DELETE, HEAD y OPTIONS.
 - URL con params sincronizados en las dos direcciones.
+- Variables de ruta: cada `/:nombre` de la URL (por ejemplo
+  `/usuarios/:id/posts/:post`) aparece en Params con su valor, y se reemplaza
+  al enviar, en el código generado y al importar o exportar colecciones.
 - Encabezados, cada uno se puede activar o desactivar.
 - Cuerpo: raw (JSON, texto, XML, HTML, JavaScript), x-www-form-urlencoded,
   form-data (con archivos usando `@ruta`), binario y GraphQL.
@@ -202,6 +205,20 @@ aunque no lo instales.
 Los íconos están en `crates/reqster-gpui/assets/icon/`: el original en SVG,
 PNG de 16 a 512 px y un `.ico` para Windows.
 
+**Espacios de trabajo**
+- Cada espacio tiene sus propias colecciones, entornos, variables globales e
+  historial. El primero se llama «Personal»; se cambia, crea, renombra o
+  elimina desde el selector junto al logo. La terminal usa el espacio activo.
+- Un espacio se puede sincronizar con un repo Git (https, ssh o una carpeta).
+  Cada colección y cada entorno va en su propio archivo JSON, así los cambios
+  de dos personas en cosas distintas se juntan solos. Con la sincronización
+  automática, los cambios se suben unos segundos después de guardarlos y lo
+  nuevo del repo se trae cada dos minutos; el ícono de nube junto al nombre del
+  espacio muestra cómo va y sincroniza al tocarlo. Si los dos cambiaron lo
+  mismo, la app avisa y deja elegir entre quedarse con lo propio o traer lo
+  del repo. Usa las credenciales de git del equipo y no sube los valores de
+  las variables marcadas como secretas.
+
 ## Uso de la aplicación
 
 ```bash
@@ -303,7 +320,7 @@ un código gRPC distinto de OK, o falló alguna prueba) y 2 si hubo un error de 
 crates/
   reqster-core   modelo, variables, cliente HTTP, WebSocket, SSE, gRPC, scripts,
                  generar código, formato de JSON, XML y HTML, búsqueda, importar y exportar,
-                 cURL, guardado y respaldos
+                 cURL, guardado y respaldos, espacios de trabajo y sincronización con Git
   reqster-gpui   aplicación de escritorio (GPUI)
   reqster-cli    herramienta de terminal
 packaging/linux   archivo .desktop e instalador con el ícono
@@ -331,4 +348,3 @@ Inter se distribuye con la licencia SIL Open Font License 1.1, incluida en
 - Reordenar peticiones arrastrando en el árbol (por ahora se mueven con el
   menú "Mover a").
 - Editar la autorización de una carpeta desde la app.
-- Sincronización entre equipos.

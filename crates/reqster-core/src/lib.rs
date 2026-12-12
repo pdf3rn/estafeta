@@ -4,7 +4,9 @@
 pub mod bloque;
 pub mod codegen;
 pub mod curl;
+pub mod espacios;
 pub mod formato;
+pub mod gitsync;
 pub mod grpc;
 pub mod http;
 pub mod model;

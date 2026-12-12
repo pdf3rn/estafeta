@@ -160,7 +160,7 @@ struct Flat {
 }
 
 fn flatten(req: &Request, auth: &Auth, scope: &VarScope) -> Flat {
-    let mut url = scope.resolve(&req.url);
+    let mut url = scope.resolve(&req.url_with_path_vars());
     let mut headers: Vec<(String, String)> = req
         .headers
         .iter()

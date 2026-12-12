@@ -161,6 +161,15 @@ fn item(v: &Value) -> Option<Item> {
         _ => return None,
     }
     req.sync_params_from_url();
+    req.sync_path_vars_from_url();
+    if let Some(Value::Object(u)) = r.get("url") {
+        for v in kv_list(u.get("variable")) {
+            if let Some(p) = req.path_vars.iter_mut().find(|p| p.key == v.key) {
+                p.value = v.value;
+                p.description = v.description;
+            }
+        }
+    }
     // params desactivados de la query
     if let Some(Value::Object(u)) = r.get("url") {
         for q in kv_list(u.get("query")).into_iter().filter(|q| !q.enabled) {
@@ -424,6 +433,9 @@ fn item_json(it: &Item) -> Value {
             if !r.params.is_empty() {
                 url["query"] = kv_json(&r.params);
             }
+            if !r.path_vars.is_empty() {
+                url["variable"] = kv_json(&r.path_vars);
+            }
             let mut req = json!({
                 "method": r.method.as_str(),
                 "header": kv_json(&r.headers),
@@ -503,6 +515,20 @@ mod tests {
         {"name": "Public", "request": {"method": "GET", "auth": {"type": "noauth"}, "url": "{{base}}/uuid"}}
       ]
     }"#;
+
+    #[test]
+    fn path_variables_roundtrip() {
+        let src = r#"{"info": {"name": "P"}, "item": [{"name": "Uno", "request": {"method": "GET",
+            "url": {"raw": "{{base}}/users/:id", "variable": [{"key": "id", "value": "7", "description": "Usuario"}]}}}]}"#;
+        let Imported::Collection(c) = import(src).unwrap() else { panic!() };
+        let r = c.requests()[0].1.clone();
+        assert_eq!(r.path_vars.len(), 1);
+        assert_eq!(r.path_vars[0].value, "7");
+        assert_eq!(r.url_with_path_vars(), "{{base}}/users/7");
+        let Imported::Collection(again) = import(&export_collection(&c)).unwrap() else { panic!() };
+        assert_eq!(again.requests()[0].1.path_vars[0].value, "7");
+        assert_eq!(again.requests()[0].1.path_vars[0].description, "Usuario");
+    }
 
     #[test]
     fn import_collection() {

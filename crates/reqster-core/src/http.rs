@@ -326,7 +326,7 @@ struct Prepared {
 
 /// Aplica variables y arma URL, headers, auth y body.
 fn prepare(req: &Request, auth: Option<&Auth>, scope: &VarScope) -> Result<Prepared, HttpError> {
-    let mut url_str = scope.resolve(req.url.trim());
+    let mut url_str = scope.resolve(req.url_with_path_vars().trim());
     if url_str.is_empty() {
         return Err(HttpError::InvalidUrl("la URL está vacía".into()));
     }
