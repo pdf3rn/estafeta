@@ -4,7 +4,7 @@ use reqster_core::ws::{WsDir, WsPayload};
 use reqster_core::RequestKind;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::{Editor, Textarea},
@@ -53,19 +53,22 @@ impl Reqster {
         let muted = cx.theme().muted_foreground;
         let content: AnyElement = match section {
             0 => {
-                let mut list = v_flex().gap_1();
+                // Margen a la derecha para que la X de quitar no quede debajo de
+                // la barra de desplazamiento (ahí el cursor vuelve a la flecha).
+                let mut list = v_flex().gap_1().pr_3();
                 for (ix, m) in saved.iter().enumerate() {
                     let preview: String = m.chars().take(80).collect::<String>().replace('\n', " ");
                     list = list.child(
                         h_flex()
                             .gap_2()
                             .child(
-                                Button::new(SharedString::from(format!("ws-saved-send-{ix}")))
+                                crate::ui::boton(SharedString::from(format!("ws-saved-send-{ix}")))
                                     .icon(Lucide::SendHorizontal)
                                     .label("Enviar")
                                     .xsmall()
                                     .outline()
                                     .disabled(!open)
+                                    .when(!open, |b| b.cursor_default())
                                     .on_click(cx.listener(move |this, _, w, cx| this.ws_send_saved(ix, w, cx))),
                             )
                             .child(
@@ -79,7 +82,7 @@ impl Reqster {
                                     .child(preview),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("ws-saved-del-{ix}")))
+                                crate::ui::boton(SharedString::from(format!("ws-saved-del-{ix}")))
                                     .icon(IconName::Close)
                                     .xsmall()
                                     .ghost()
@@ -94,17 +97,18 @@ impl Reqster {
                         h_flex()
                             .gap_2()
                             .child(
-                                Button::new("ws-send")
+                                crate::ui::boton("ws-send")
                                     .icon(Lucide::SendHorizontal)
                                     .label("Enviar mensaje")
                                     .primary()
                                     .small()
                                     .disabled(!open)
+                                    .when(!open, |b| b.cursor_default())
                                     .tooltip("Enviar (Ctrl+Enter)")
                                     .on_click(cx.listener(|this, _, w, cx| this.ws_send_current(w, cx))),
                             )
                             .child(
-                                Button::new("ws-save-msg")
+                                crate::ui::boton("ws-save-msg")
                                     .icon(Lucide::BookmarkPlus)
                                     .label("Guardar mensaje")
                                     .small()
@@ -187,8 +191,8 @@ impl Reqster {
             .child(status_pill(pill, pill_color))
             .child(meta_line(meta, cx))
             .child(div().flex_1())
-            .child(Button::new("ws-copy").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.ws_copy_log(w, cx))))
-            .child(Button::new("ws-clear").icon(Lucide::Eraser).label("Limpiar").xsmall().ghost().on_click(cx.listener(|this, _, _, cx| this.ws_clear(cx))));
+            .child(crate::ui::boton("ws-copy").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.ws_copy_log(w, cx))))
+            .child(crate::ui::boton("ws-clear").icon(Lucide::Eraser).label("Limpiar").xsmall().ghost().on_click(cx.listener(|this, _, _, cx| this.ws_clear(cx))));
 
         let content: AnyElement = if section == 0 {
             if n == 0 && connecting {
@@ -315,7 +319,7 @@ impl Reqster {
                             .gap_2()
                             .child(div().flex_1().text_xs().text_color(muted).child(info))
                             .child(
-                                Button::new("grpc-template")
+                                crate::ui::boton("grpc-template")
                                     .icon(Lucide::WandSparkles)
                                     .label("Armar ejemplo")
                                     .xsmall()
@@ -344,6 +348,7 @@ impl Reqster {
                 .max_w(px(720.))
                 .child(
                     Checkbox::new("grpc-reflection")
+                        .cursor_pointer()
                         .label("Pedir el esquema al servidor (reflexión)")
                         .checked(reflection)
                         .on_click(cx.listener(|this, on: &bool, _, cx| this.grpc_set_reflection(*on, cx))),
@@ -353,7 +358,7 @@ impl Reqster {
                         .child(Textarea::new(&self.grpc_protos))
                         .child(
                             h_flex().gap_2().child(
-                                Button::new("grpc-add-proto")
+                                crate::ui::boton("grpc-add-proto")
                                     .icon(IconName::Plus)
                                     .label("Agregar .proto…")
                                     .small()
@@ -368,7 +373,7 @@ impl Reqster {
                     h_flex()
                         .gap_2()
                         .child(
-                            Button::new("grpc-load")
+                            crate::ui::boton("grpc-load")
                                 .icon(IconName::RefreshCw)
                                 .label("Cargar métodos")
                                 .small()
@@ -438,10 +443,10 @@ impl Reqster {
             .child(status_el)
             .child(meta_line(meta, cx))
             .when(sending, |d| {
-                d.child(Button::new("grpc-cancel").label("Cancelar").xsmall().on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
+                d.child(crate::ui::boton("grpc-cancel").label("Cancelar").xsmall().on_click(cx.listener(|this, _, _, cx| this.cancel(cx))))
             })
             .child(div().flex_1())
-            .child(Button::new("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| {
+            .child(crate::ui::boton("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| {
                 if let Some(v) = &this.tab().grpc {
                     cx.write_to_clipboard(ClipboardItem::new_string(grpc_text(v)));
                     gpui_kit::component::WindowExt::push_notification(w, "Respuesta copiada.", cx);

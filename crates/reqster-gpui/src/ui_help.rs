@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, WindowExt as _,
-    button::{Button, ButtonVariant, ButtonVariants as _},
+    button::{ButtonVariant, ButtonVariants as _},
     h_flex,
     kbd::Kbd,
     scroll::ScrollableElement as _,
@@ -122,7 +122,7 @@ impl Reqster {
                         // Al revés en el código para que el foco empiece en Guardar.
                         .flex_row_reverse()
                         .child(
-                            Button::new("close-save")
+                            crate::ui::boton("close-save")
                                 .label(if saved { "Guardar y cerrar" } else { "Guardar…" })
                                 .primary()
                                 .on_click(move |_, w, cx| {
@@ -139,10 +139,10 @@ impl Reqster {
                                     });
                                 }),
                         )
-                        .child(Button::new("close-cancel").label("Cancelar").on_click(|_, w, cx| w.close_dialog(cx)))
+                        .child(crate::ui::boton("close-cancel").label("Cancelar").on_click(|_, w, cx| w.close_dialog(cx)))
                         .child(div().flex_1())
                         .child(
-                            Button::new("close-discard")
+                            crate::ui::boton("close-discard")
                                 .label("Cerrar sin guardar")
                                 .danger()
                                 .ghost()
@@ -340,23 +340,23 @@ impl Reqster {
                         .w_full()
                         .gap_2()
                         .when_some(env_id, |f, id| {
-                            f.child(Button::new("vars-env").label("Editar entorno").primary().on_click(move |_, w, cx| {
+                            f.child(crate::ui::boton("vars-env").label("Editar entorno").primary().on_click(move |_, w, cx| {
                                 w.close_dialog(cx);
                                 let _ = v1.update(cx, |this, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx));
                             }))
                         })
                         .when_some(coll.zip(coll_name.clone()), |f, (cid, _)| {
-                            f.child(Button::new("vars-coll").label("Variables de la colección").on_click(move |_, w, cx| {
+                            f.child(crate::ui::boton("vars-coll").label("Variables de la colección").on_click(move |_, w, cx| {
                                 w.close_dialog(cx);
                                 let _ = v2.update(cx, |this, cx| this.open_env_dialog(EnvTarget::CollectionVars(cid), w, cx));
                             }))
                         })
-                        .child(Button::new("vars-globals").label("Globales").ghost().on_click(move |_, w, cx| {
+                        .child(crate::ui::boton("vars-globals").label("Globales").ghost().on_click(move |_, w, cx| {
                             w.close_dialog(cx);
                             let _ = v3.update(cx, |this, cx| this.open_env_dialog(EnvTarget::Globals, w, cx));
                         }))
                         .child(div().flex_1())
-                        .child(Button::new("vars-close").label("Cerrar").on_click(|_, w, cx| w.close_dialog(cx))),
+                        .child(crate::ui::boton("vars-close").label("Cerrar").on_click(|_, w, cx| w.close_dialog(cx))),
                 )
         });
     }
@@ -393,7 +393,7 @@ impl Reqster {
                 h_flex()
                     .w_full()
                     .justify_end()
-                    .child(Button::new("keys-close").label("Cerrar").primary().small().on_click(|_, w, cx| w.close_dialog(cx))),
+                    .child(crate::ui::boton("keys-close").label("Cerrar").primary().small().on_click(|_, w, cx| w.close_dialog(cx))),
             )
         });
     }

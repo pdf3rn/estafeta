@@ -3,7 +3,7 @@
 use reqster_core::KeyValue;
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
-    button::{Button, ButtonVariants as _},
+    button::ButtonVariants as _,
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -141,6 +141,7 @@ impl Render for KvEditor {
                     .w_full()
                     .child(
                         Checkbox::new(SharedString::from(format!("{id}-on-{ix}")))
+                            .cursor_pointer()
                             .checked(row.enabled)
                             .on_click(cx.listener(move |this, checked: &bool, _, cx| {
                                 if let Some(r) = this.rows.get_mut(ix) {
@@ -155,7 +156,7 @@ impl Render for KvEditor {
                     .child(
                         div().w(px(24.)).when(ix != last, |d| {
                             d.child(
-                                Button::new(SharedString::from(format!("{id}-del-{ix}")))
+                                crate::ui::boton(SharedString::from(format!("{id}-del-{ix}")))
                                     .icon(IconName::Close)
                                     .ghost()
                                     .xsmall()

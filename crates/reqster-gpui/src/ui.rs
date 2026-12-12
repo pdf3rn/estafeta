@@ -74,9 +74,17 @@ pub(crate) fn seg_control(
     row
 }
 
+/// Botón con la mano como cursor, igual que en una página web. Los
+/// deshabilitados vuelven a la flecha con `.cursor_default()` después de
+/// `.disabled(..)`.
+pub(crate) fn boton(id: impl Into<ElementId>) -> Button {
+    Button::new(id).cursor_pointer()
+}
+
 /// Pestaña con ícono a la izquierda del texto.
 pub(crate) fn itab(icon: Lucide, label: impl Into<SharedString>) -> Tab {
     Tab::new()
+        .cursor_pointer()
         .label(label)
         .prefix(div().pl(px(8.)).flex().items_center().child(Icon::new(icon).xsmall()))
 }
@@ -355,7 +363,7 @@ impl Reqster {
             )
             .child(div().w(px(20.)))
             .child(
-                Button::new("top-import")
+                crate::ui::boton("top-import")
                     .icon(Lucide::Import)
                     .label("Importar")
                     .small()
@@ -363,7 +371,7 @@ impl Reqster {
                     .on_click(cx.listener(|this, _, w, cx| this.open_import_dialog(w, cx))),
             )
             .child(
-                Button::new("top-newcoll")
+                crate::ui::boton("top-newcoll")
                     .icon(Lucide::FolderPlus)
                     .label("Nueva colección")
                     .small()
@@ -372,7 +380,7 @@ impl Reqster {
             )
             .child(div().flex_1())
             .child(
-                Button::new("top-env")
+                crate::ui::boton("top-env")
                     .icon(Lucide::Earth)
                     .label(env_label)
                     .small()
@@ -400,7 +408,7 @@ impl Reqster {
                     }),
             )
             .child(
-                Button::new("top-vars")
+                crate::ui::boton("top-vars")
                     .icon(IconName::Eye)
                     .small()
                     .ghost()
@@ -409,7 +417,7 @@ impl Reqster {
             )
             .child(div().w(px(6.)))
             .child(
-                Button::new("top-keys")
+                crate::ui::boton("top-keys")
                     .icon(Lucide::Keyboard)
                     .small()
                     .ghost()
@@ -417,7 +425,7 @@ impl Reqster {
                     .on_click(cx.listener(|this, _, w, cx| this.open_shortcuts_dialog(w, cx))),
             )
             .child(
-                Button::new("top-settings")
+                crate::ui::boton("top-settings")
                     .icon(IconName::Settings)
                     .small()
                     .ghost()
@@ -425,7 +433,7 @@ impl Reqster {
                     .on_click(cx.listener(|this, _, w, cx| this.open_settings_dialog(w, cx))),
             )
             .child(
-                Button::new("top-theme")
+                crate::ui::boton("top-theme")
                     .icon(if self.dark { IconName::Sun } else { IconName::Moon })
                     .small()
                     .ghost()
@@ -497,7 +505,7 @@ impl Reqster {
                     .child("Todavía no hay colecciones.")
                     .child("Creá una o importá un archivo JSON o un comando cURL.")
                     .child(
-                        Button::new("empty-import")
+                        crate::ui::boton("empty-import")
                             .icon(Lucide::Import)
                             .label("Importar")
                             .small()
@@ -530,7 +538,7 @@ impl Reqster {
                     .child(format!("Nada coincide con «{raw_query}»."))
                     .child(div().text_xs().child("Se busca por nombre, dirección y método."))
                     .child(
-                        Button::new("search-clear")
+                        crate::ui::boton("search-clear")
                             .label("Limpiar búsqueda")
                             .small()
                             .on_click(cx.listener(|this, _, w, cx| {
@@ -569,7 +577,7 @@ impl Reqster {
                     .child(div().flex_1().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
                     .child(div().text_xs().text_color(muted).child(count.to_string()))
                     .child(
-                        Button::new(SharedString::from(format!("coll-menu-{cid}")))
+                        crate::ui::boton(SharedString::from(format!("coll-menu-{cid}")))
                             .icon(IconName::Ellipsis)
                             .ghost()
                             .xsmall()
@@ -759,7 +767,7 @@ impl Reqster {
             h_flex()
                 .gap_2()
                 .child(
-                    Button::new("env-new")
+                    crate::ui::boton("env-new")
                         .icon(IconName::Plus)
                         .label("Nuevo entorno")
                         .icon(IconName::Plus)
@@ -767,7 +775,7 @@ impl Reqster {
                         .on_click(cx.listener(|this, _, w, cx| this.open_env_dialog(EnvTarget::New, w, cx))),
                 )
                 .child(
-                    Button::new("env-globals")
+                    crate::ui::boton("env-globals")
                         .icon(IconName::Globe)
                         .label("Globales")
                         .small()
@@ -800,6 +808,7 @@ impl Reqster {
                     .on_click(cx.listener(move |this, _, w, cx| this.open_env_dialog(EnvTarget::Env(id), w, cx)))
                     .child(
                         Checkbox::new(SharedString::from(format!("env-on-{id}")))
+                            .cursor_pointer()
                             .checked(is_active)
                             .on_click(cx.listener(move |this, on: &bool, _, cx| {
                                 this.set_active_env(if *on { Some(id) } else { None }, cx)
@@ -825,7 +834,7 @@ impl Reqster {
         }
         list = list.child(
             h_flex().px_2().pb_1().child(div().flex_1()).child(
-                Button::new("hist-clear")
+                crate::ui::boton("hist-clear")
                     .icon(Lucide::Trash)
                     .label("Borrar historial")
                     .xsmall()
@@ -998,7 +1007,7 @@ impl Reqster {
         }
         strip.child(
             div().px_1().child(
-                Button::new("tab-new")
+                crate::ui::boton("tab-new")
                     .icon(IconName::Plus)
                     .ghost()
                     .small()
@@ -1029,7 +1038,7 @@ impl Reqster {
 
         let kind_button = {
             let v = view.clone();
-            Button::new("method")
+            crate::ui::boton("method")
                 .label(if kind == RequestKind::Http { method.as_str() } else { badge })
                 .ghost()
                 .text_color(badge_color)
@@ -1065,13 +1074,13 @@ impl Reqster {
 
         let action: AnyElement = match kind {
             RequestKind::Http => if sending {
-                Button::new("cancel")
+                crate::ui::boton("cancel")
                     .label("Cancelar")
                     .danger()
                     .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
             } else {
-                Button::new("send")
+                crate::ui::boton("send")
                     .icon(Lucide::SendHorizontal)
                     .label("Enviar")
                     .primary()
@@ -1081,14 +1090,14 @@ impl Reqster {
             }
             .into_any_element(),
             RequestKind::WebSocket => if ws_open {
-                Button::new("ws-close")
+                crate::ui::boton("ws-close")
                     .icon(Lucide::Unplug)
                     .label(if ws_connecting { "Cancelar" } else { "Desconectar" })
                     .danger()
                     .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.ws_disconnect(cx)))
             } else {
-                Button::new("ws-open")
+                crate::ui::boton("ws-open")
                     .icon(Lucide::Plug)
                     .label("Conectar")
                     .primary()
@@ -1098,14 +1107,14 @@ impl Reqster {
             }
             .into_any_element(),
             RequestKind::Sse => if ws_open {
-                Button::new("sse-stop")
+                crate::ui::boton("sse-stop")
                     .icon(IconName::CircleX)
                     .label(if ws_connecting { "Cancelar" } else { "Detener" })
                     .danger()
                     .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.ws_disconnect(cx)))
             } else {
-                Button::new("sse-open")
+                crate::ui::boton("sse-open")
                     .icon(Lucide::Radio)
                     .label("Escuchar")
                     .primary()
@@ -1115,13 +1124,13 @@ impl Reqster {
             }
             .into_any_element(),
             RequestKind::Grpc => if sending {
-                Button::new("cancel")
+                crate::ui::boton("cancel")
                     .label("Cancelar")
                     .danger()
                     .min_w(px(112.)).h(px(38.)).flex_none()
                     .on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))
             } else {
-                Button::new("invoke")
+                crate::ui::boton("invoke")
                     .icon(IconName::Play)
                     .label("Invocar")
                     .primary()
@@ -1147,16 +1156,17 @@ impl Reqster {
             if methods.is_empty() {
                 // Sin métodos cargados: el primer toque los pide al servidor
                 // (o los lee de los .proto) y el siguiente abre la lista.
-                return Button::new("grpc-method")
+                return crate::ui::boton("grpc-method")
                     .label(label)
                     .ghost()
                     .w(px(240.))
                     .disabled(schema_loading)
+                    .when(schema_loading, |b| b.cursor_default())
                     .tooltip("Tocá para cargar los métodos")
                     .on_click(cx.listener(|this, _, w, cx| this.grpc_load_schema(w, cx)))
                     .into_any_element();
             }
-            Button::new("grpc-method")
+            crate::ui::boton("grpc-method")
                 .label(label)
                 .ghost()
                 .dropdown_caret(true)
@@ -1208,7 +1218,7 @@ impl Reqster {
                     )
                     .child(action)
                     .child(
-                        Button::new("save")
+                        crate::ui::boton("save")
                             .icon(Lucide::Save)
                             .label("Guardar")
                             .outline()
@@ -1222,7 +1232,7 @@ impl Reqster {
                     )
                     .child({
                         let v = view.clone();
-                        Button::new("more")
+                        crate::ui::boton("more")
                             .icon(IconName::Ellipsis)
                             .ghost()
                             .dropdown_menu(move |menu, _, _| {
@@ -1346,7 +1356,7 @@ impl Reqster {
                     )
                     .child(div().flex_1().min_w_0().truncate().text_xs().text_color(muted).child(hint))
                     .child(
-                        Button::new("snippets")
+                        crate::ui::boton("snippets")
                             .icon(Icon::new(Lucide::CodeXml))
                             .label("Fragmentos")
                             .xsmall()
@@ -1398,7 +1408,7 @@ impl Reqster {
             .and_then(|c| self.ws.collection(c))
             .map(|c| c.parent_auth(rid).label())
             .unwrap_or("Sin autenticación");
-        let picker = Button::new("auth-kind")
+        let picker = crate::ui::boton("auth-kind")
             .label(AUTH_LABELS[current])
             .outline()
             .small()
@@ -1438,14 +1448,14 @@ impl Reqster {
                     h_flex()
                         .gap_1()
                         .child(
-                            Button::new("ak-header")
+                            crate::ui::boton("ak-header")
                                 .label("Encabezado")
                                 .small()
                                 .selected(location == ApiKeyLocation::Header)
                                 .on_click(cx.listener(|this, _, _, cx| this.set_apikey_location(ApiKeyLocation::Header, cx))),
                         )
                         .child(
-                            Button::new("ak-query")
+                            crate::ui::boton("ak-query")
                                 .label("Query params")
                                 .small()
                                 .selected(location == ApiKeyLocation::Query)
@@ -1470,7 +1480,7 @@ impl Reqster {
         let mut modes = h_flex().w_full().gap_1().flex_wrap();
         for m in BodyMode::ALL {
             modes = modes.child(
-                Button::new(SharedString::from(format!("bm-{}", m.label())))
+                crate::ui::boton(SharedString::from(format!("bm-{}", m.label())))
                     .label(match m {
                         BodyMode::None => "ninguno",
                         other => other.label(),
@@ -1483,7 +1493,7 @@ impl Reqster {
         }
         if mode == BodyMode::Raw {
             modes = modes.child(div().w(px(8.))).child(
-                Button::new("raw-lang")
+                crate::ui::boton("raw-lang")
                     .label(lang.label())
                     .xsmall()
                     .outline()
@@ -1502,7 +1512,7 @@ impl Reqster {
         let can_format = (mode == BodyMode::Raw && lang == RawLang::Json) || mode == BodyMode::GraphQl;
         if can_format {
             modes = modes.child(div().flex_1()).child(
-                Button::new("body-format")
+                crate::ui::boton("body-format")
                     .icon(Lucide::WandSparkles)
                     .label("Dar formato")
                     .xsmall()
@@ -1556,7 +1566,7 @@ impl Reqster {
         if t.sending {
             return shell.child(
                 loading_state("Esperando la respuesta…", cx)
-                    .child(Button::new("cancel2").label("Cancelar").small().outline().on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))),
+                    .child(crate::ui::boton("cancel2").label("Cancelar").small().outline().on_click(cx.listener(|this, _, _, cx| this.cancel(cx)))),
             );
         }
         let r = match &t.response {
@@ -1618,8 +1628,8 @@ impl Reqster {
                 cx,
             ))
             .child(div().flex_1())
-            .child(Button::new("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.copy_response(w, cx))))
-            .child(Button::new("save-resp").icon(Lucide::Download).label("Guardar…").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.save_response_file(w, cx))));
+            .child(crate::ui::boton("copy-resp").icon(IconName::Copy).label("Copiar").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.copy_response(w, cx))))
+            .child(crate::ui::boton("save-resp").icon(Lucide::Download).label("Guardar…").xsmall().ghost().on_click(cx.listener(|this, _, w, cx| this.save_response_file(w, cx))));
 
         let content: AnyElement = match self.resp_section {
             0 if binary => v_flex()
@@ -1874,8 +1884,8 @@ fn footer(view: &WeakEntity<Reqster>, ok: &'static str, f: impl Fn(&mut Reqster,
         .gap_2()
         .justify_end()
         .w_full()
-        .child(Button::new("dlg-cancel").label("Cancelar").on_click(|_, w, cx| w.close_dialog(cx)))
-        .child(Button::new("dlg-ok").label(ok).primary().on_click(move |_, w, cx| {
+        .child(crate::ui::boton("dlg-cancel").label("Cancelar").on_click(|_, w, cx| w.close_dialog(cx)))
+        .child(crate::ui::boton("dlg-ok").label(ok).primary().on_click(move |_, w, cx| {
             let close = view.update(cx, |this, cx| f(this, w, cx)).unwrap_or(true);
             if close {
                 w.close_dialog(cx);
@@ -1897,7 +1907,7 @@ impl Reqster {
                         .child(field_label("Colección o entorno en JSON (formato v2.0 o v2.1), o un comando cURL.", cx))
                         .child(Textarea::new(&text).h(px(280.)))
                         .child(
-                            Button::new("imp-file")
+                            crate::ui::boton("imp-file")
                                 .icon(Lucide::FileUp)
                                 .label("Elegir archivo…")
                                 .small()
@@ -2036,8 +2046,8 @@ impl Reqster {
                         .gap_2()
                         .justify_end()
                         .w_full()
-                        .child(Button::new("code-close").label("Cerrar").on_click(|_, w, cx| w.close_dialog(cx)))
-                        .child(Button::new("code-copy").icon(IconName::Copy).label("Copiar").primary().on_click(
+                        .child(crate::ui::boton("code-close").label("Cerrar").on_click(|_, w, cx| w.close_dialog(cx)))
+                        .child(crate::ui::boton("code-copy").icon(IconName::Copy).label("Copiar").primary().on_click(
                             move |_, w, cx| {
                                 let _ = v.update(cx, |this, cx| this.copy_code(w, cx));
                             },
@@ -2061,7 +2071,7 @@ impl Reqster {
             let mut list = v_flex().gap_1();
             for (id, n) in colls {
                 list = list.child(
-                    Button::new(SharedString::from(format!("save-c-{id}")))
+                    crate::ui::boton(SharedString::from(format!("save-c-{id}")))
                         .label(n)
                         .small()
                         .ghost()
@@ -2073,7 +2083,7 @@ impl Reqster {
                 );
             }
             list = list.child(
-                Button::new("save-c-new")
+                crate::ui::boton("save-c-new")
                     .icon(Lucide::FolderPlus)
                     .label("Nueva colección")
                     .icon(IconName::Plus)
@@ -2167,6 +2177,7 @@ impl Reqster {
                         .child(Input::new(&proxy))
                         .child(
                             Checkbox::new("set-verify")
+                                .cursor_pointer()
                                 .label("Verificar certificados TLS")
                                 .checked(verify)
                                 .on_click({
@@ -2182,6 +2193,7 @@ impl Reqster {
                         )
                         .child(
                             Checkbox::new("set-follow")
+                                .cursor_pointer()
                                 .label("Seguir redirecciones")
                                 .checked(follow)
                                 .on_click({
@@ -2230,7 +2242,7 @@ impl Reqster {
                                     h_flex()
                                         .gap_2()
                                         .child(div().flex_1().child(Input::new(&data)))
-                                        .child(Button::new("run-data").label("Elegir…").on_click(act(&view, |this, w, cx| this.pick_run_data(w, cx)))),
+                                        .child(crate::ui::boton("run-data").label("Elegir…").on_click(act(&view, |this, w, cx| this.pick_run_data(w, cx)))),
                                 )
                                 .child(
                                     div()
@@ -2423,7 +2435,7 @@ impl Reqster {
                     h_flex()
                         .justify_end()
                         .w_full()
-                        .child(Button::new("run-close").label("Cerrar").primary().on_click(|_, w, cx| w.close_dialog(cx))),
+                        .child(crate::ui::boton("run-close").label("Cerrar").primary().on_click(|_, w, cx| w.close_dialog(cx))),
                 )
         });
     }

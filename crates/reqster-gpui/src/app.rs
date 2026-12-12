@@ -1244,7 +1244,7 @@ impl Reqster {
             .message(msg)
             .action(move |_, _, cx| {
                 let view = view.clone();
-                gpui_kit::component::button::Button::new("undo-delete")
+                crate::ui::boton("undo-delete")
                     .label("Deshacer")
                     .on_click(cx.listener(move |note, _, w, cx| {
                         let _ = view.update(cx, |this, cx| this.undo_delete(w, cx));
